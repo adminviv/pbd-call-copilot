@@ -74,6 +74,7 @@ import copilot  # noqa: E402
 import gcal  # noqa: E402
 import recordings  # noqa: E402
 import updater  # noqa: E402
+import diagnostics  # noqa: E402
 from session import CallSession  # noqa: E402
 
 APP_VERSION = "dev"   # the release build writes the real number here
@@ -103,6 +104,17 @@ class Api:
 
     def star_recording(self, call_id: str, ask: str):
         return recordings.toggle_star(call_id, ask)
+
+    def export_report(self) -> dict:
+        """'Report a problem': the log and each call's diagnostics (no words from any call) in one
+        file on the Desktop, for the user to send."""
+        try:
+            path = diagnostics.export_report(recordings.FOLDER)
+            log.info("problem report saved: %s", path.name)
+            return {"ok": True, "path": str(path), "name": path.name}
+        except Exception as e:
+            log.exception("problem report failed")
+            return {"ok": False, "message": f"Couldn't make the report ({type(e).__name__})."}
 
     def update(self) -> None:
         threading.Thread(target=self._app.run_update, name="update", daemon=True).start()
@@ -197,7 +209,8 @@ class CopilotApp:
             else:
                 current = None if self.test_wav else self.current_meeting()
                 self.session = CallSession(self.emit, test_wav=self.test_wav, offline=self.offline,
-                                           meeting=gcal.meeting_context(current), meeting_info=current)
+                                           meeting=gcal.meeting_context(current), meeting_info=current,
+                                           app_version=APP_VERSION)
                 self.session.start()
                 if self.report and not hasattr(self, "first_session_started"):
                     self.first_session_started = self.session.started

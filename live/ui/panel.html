@@ -199,7 +199,7 @@ details.tx div{padding:0 18px 14px;font-size:14px;line-height:1.6;color:var(--bo
       </div>
     </div>
   </div>
-  <footer><span data-ver>v1</span><span data-share>Hidden from screen share</span></footer>
+  <footer><span data-ver>v1</span><button class="linkbtn" type="button" id="reportbtn">Report a problem</button><span data-share>Hidden from screen share</span></footer>
 </section>
 
 <!-- 2 · Listening -->
@@ -446,6 +446,10 @@ function renderRecs(){
 }
 $("q").oninput = renderRecs;
 $("updatebtn").onclick = () => api() && api().update();
+$("reportbtn").onclick = async () => {
+  const r = api() ? await api().export_report() : {ok: false, message: "Not available here"};
+  notice(r.ok ? `Saved "${r.name}" to your Desktop. Please email it to Genevieve. It contains no words from your calls, only timings, settings and errors.` : r.message, r.ok ? "good" : "bad");
+};
 
 async function showRec(id){
   const r = api() ? await api().get_recording(id) : null;
@@ -464,6 +468,7 @@ function renderRec(){
     ${saved.length ? `<span class="eyebrow" style="color:var(--gold)">Saved for follow-up (${saved.length})</span>${saved.map(c => `<div class="saved"><div class="h" style="font-size:18px;font-weight:700;line-height:1.4">${esc(c.ask)}</div>${c.paper ? paperLink(c.paper) : ""}</div>`).join("")}` : ""}
     <span class="eyebrow">All cards (${(r.cards || []).length}) · ${(r.cards || []).filter(c => c.paper).length} papers</span>
     ${(r.cards || []).map((c, i) => `<div class="cardrow card"><span class="at">${esc(c.at)}</span><span>${esc(c.ask)}</span><button type="button" class="${st.includes(c.ask) ? "starred" : ""}" onclick="starSaved(${i})">${st.includes(c.ask) ? "★ Saved" : "☆ Save"}</button></div>`).join("") || `<div class="note">No cards in this call.</div>`}
+    ${(r.diagnostics && (r.diagnostics.problems || []).length) ? `<details class="tx"><summary>What went wrong on this call (${r.diagnostics.problems.length})</summary><div>${esc(r.diagnostics.problems.join("\n"))}</div></details>` : ""}
     <details class="tx"><summary>Transcript · ${esc(r.minutes)} min · saved on this computer</summary><div>${esc(txText(r))}</div></details>`;
 }
 const clock = (t) => `${Math.floor(t/60)}:${String(Math.floor(t%60)).padStart(2,"0")}`;

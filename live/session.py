@@ -22,6 +22,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))  # engine lives 
 import copilot  # noqa: E402
 import knowledge  # noqa: E402
 import recordings  # noqa: E402
+from diagnostics import CallDiagnostics  # noqa: E402
 import numpy as np  # noqa: E402
 from audio import FileSource, MacMicSource, MacSystemSource, WindowsSource  # noqa: E402
 from transcriber import LiveTranscriber  # noqa: E402
@@ -39,8 +40,10 @@ TRANSCRIPTS = Path.home() / "Documents" / "PBD Call Copilot" / "transcripts"
 
 class CallSession:
     def __init__(self, events: Callable[[Dict], None], test_wav: Optional[str] = None,
-                 offline: bool = False, meeting: str = "", meeting_info: Optional[Dict] = None):
-        self.events = events
+                 offline: bool = False, meeting: str = "", meeting_info: Optional[Dict] = None,
+                 app_version: str = ""):
+        self._ui = events
+        self.diag = CallDiagnostics(app_version)
         self.meeting = meeting   # calendar details of the confirmed meeting (title, people, agenda)
         self.meeting_info = meeting_info or {}
         self.cards_shown: List[Dict] = []   # everything kept for Recordings
@@ -57,6 +60,13 @@ class CallSession:
         self.last_suggest_at = 0.0
         self.processed = 0  # transcript lines already analysed
         self.lock = threading.Lock()
+
+    def events(self, event: Dict) -> None:
+        """Everything for the screen goes through here, so warnings and errors are also
+        kept in the call's diagnostics."""
+        if event.get("type") in ("warning", "error"):
+            self.diag.event(event["type"], message=event.get("message", ""))
+        self._ui(event)
 
     # -- lifecycle -------------------------------------------------------
     def start(self) -> None:
@@ -102,7 +112,7 @@ class CallSession:
                 self.events({"type": "error", "message": problem})
                 self.stop()
                 return
-            tr = LiveTranscriber(self._on_line)
+            tr = LiveTranscriber(self._on_line, diag=self.diag)
             with self.lock:
                 # Switched off while the speech model was loading: never start the microphone.
                 if not self.running:
@@ -133,15 +143,19 @@ class CallSession:
                 try:
                     chunk = self.audio_q.get(timeout=0.5)
                     lag = time.time() - self.started - chunk.t
+                    self.diag.lag(lag)
                     if lag > SLOW_LAG_S and tr.use_faster_model():
+                        self.diag.event("slow", lag_s=round(lag, 1), action="switched to the faster model")
                         self.events({"type": "status", "state": "listening", "model": tr.model_name})
                     if lag > MAX_LAG_S and not self.test_wav:
                         skipped = self._skip_to_now()
+                        self.diag.skip(lag, skipped)
                         self.events({"type": "warning", "message":
                                      f"This computer is transcribing slowly, so {round(lag + skipped)} s of audio "
                                      "was skipped to stay live."})
                         continue
                     rms = float(np.sqrt(np.mean(chunk.samples ** 2))) if len(chunk.samples) else 0.0
+                    self.diag.level(chunk.speaker, rms)
                     self.events({"type": "level", "speaker": chunk.speaker, "level": min(1.0, (rms / 0.12) ** 0.5)})
                     if rms >= HEARD_RMS:
                         self.last_heard[chunk.speaker] = time.time()
@@ -233,11 +247,14 @@ class CallSession:
         if not new:
             return
         self.processed += len(new)
+        t0 = time.time()
         try:
             res = copilot.suggest(_render(new), _render(history), self.shown_asks, meeting=self.meeting)
         except Exception as e:
-            self.events({"type": "error", "message": f"Suggestion step failed: {e}"})
+            self.events({"type": "error", "message": f"Suggestion step failed: {type(e).__name__}"})
             return
+        self.diag.round(time.time() - t0, len(res.get("cards", [])), len(res.get("dropped", [])),
+                        bool(res.get("in_plain_words")))
         if not self.running:   # Andrew switched off while Claude was thinking: show nothing
             return
         cards = res.get("cards", [])[:MAX_CARDS]
@@ -251,18 +268,21 @@ class CallSession:
                      "at": _clock(new[-1]["t"])})
 
     def _save(self) -> None:
+        started = datetime.fromtimestamp(self.started)
+        call_id = f"{started:%Y%m%d-%H%M%S}"
+        diag = self.diag.save(call_id if self.lines else "")   # always kept, even if nothing was heard
         if not self.lines:
             return
         TRANSCRIPTS.mkdir(parents=True, exist_ok=True)
         path = TRANSCRIPTS / f"{datetime.now():%Y-%m-%d_%H%M}_call.txt"
         path.write_text(_render(self.lines))
-        started = datetime.fromtimestamp(self.started)
-        call_id = recordings.save({
-            "id": f"{started:%Y%m%d-%H%M%S}", "title": self.meeting_info.get("title") or "Call",
+        recordings.save({
+            "id": call_id, "title": self.meeting_info.get("title") or "Call",
             "attendees": self.meeting_info.get("attendees", []), "started": started.isoformat(timespec="seconds"),
             "minutes": max(1, round((time.time() - self.started) / 60)),
             "topic": self.plain[-1]["topic"] if self.plain else "",
             "lines": self.lines, "plain": self.plain, "cards": self.cards_shown, "starred": self.starred,
+            "diagnostics": diag,
         })
         self.events({"type": "status", "state": "saved", "path": str(path), "recording": call_id})
 

@@ -15,6 +15,7 @@ from __future__ import annotations
 import logging
 import os
 import sys
+import time
 from pathlib import Path
 from typing import Callable, Dict, List
 
@@ -46,10 +47,11 @@ def pick_model() -> str:
 
 
 class LiveTranscriber:
-    def __init__(self, on_line: Callable[[Dict], None], extra_vocab: str = ""):
+    def __init__(self, on_line: Callable[[Dict], None], extra_vocab: str = "", diag=None):
         # Prefer models shipped next to the app (no download on the user's PC).
         self.root = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent.parent))  # packaged app or source
         self.on_line = on_line
+        self.diag = diag   # diagnostics.CallDiagnostics: timings only, never the words
         self.prompt = VOCAB + (" " + extra_vocab if extra_vocab else "")
         self.buffers: Dict[str, List[np.ndarray]] = {}
         self.start_t: Dict[str, float] = {}
@@ -58,13 +60,16 @@ class LiveTranscriber:
         if pick_model() == "parakeet":
             try:
                 self._load_parakeet()
-            except Exception:
+            except Exception as e:
                 log.exception("Parakeet speech model could not load; using Whisper instead")
+                if self.diag:
+                    self.diag.event("error", message=f"Parakeet failed to load: {type(e).__name__}")
         if self._run is None:
             self._load_whisper(os.environ.get("COPILOT_WHISPER_MODEL", "base.en"))
 
     # -- models ------------------------------------------------------------
     def _load_parakeet(self) -> None:
+        t0 = time.time()
         import sherpa_onnx
         d = self.root / "models" / PARAKEET
         rec = sherpa_onnx.OfflineRecognizer.from_transducer(
@@ -79,8 +84,11 @@ class LiveTranscriber:
             return s.result.text
         self._run = run
         self.model_name = "Parakeet (on this computer)"
+        if self.diag:
+            self.diag.model("parakeet", time.time() - t0)
 
     def _load_whisper(self, name: str) -> None:
+        t0 = time.time()
         from faster_whisper import WhisperModel
         local = self.root / "models" / f"faster-whisper-{name}"
         model = WhisperModel(str(local) if local.exists() else name, device="cpu", compute_type="int8",
@@ -98,6 +106,8 @@ class LiveTranscriber:
             return " ".join(s.text.strip() for s in segments)
         self._run = run
         self.model_name = f"Whisper {name} (on this computer)"
+        if self.diag:
+            self.diag.model(f"whisper-{name}", time.time() - t0)
 
     def use_faster_model(self) -> bool:
         """Slow computer: swap to the smallest model shipped with the app (Whisper tiny,
@@ -135,6 +145,9 @@ class LiveTranscriber:
         audio = np.concatenate(self.buffers[spk]).astype(np.float32)
         self.buffers[spk] = []
         self.silence[spk] = 0.0
+        t0 = time.time()
         text = corrections.fix(self._run(audio).strip())
+        if self.diag:
+            self.diag.segment(spk, len(audio) / RATE, time.time() - t0, not text)
         if text:
             self.on_line({"speaker": spk, "t": self.start_t.get(spk, 0.0), "text": text})
