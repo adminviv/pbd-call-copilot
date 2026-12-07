@@ -285,6 +285,14 @@ details.tx div{padding:0 18px 14px;font-size:14px;line-height:1.6;color:var(--bo
   <div class="scroll"><div class="list detail" id="recdetail"></div></div>
 </section>
 
+<div class="modal" id="updatepop" hidden role="dialog" aria-modal="true" aria-labelledby="up-title">
+  <div class="sheet" style="max-width:440px">
+    <h2 class="h" id="up-title">A new version is ready</h2>
+    <p class="lead" id="up-text" style="margin-bottom:0">It takes a few minutes and replaces this one. Your recordings and sign-in stay.</p>
+    <div class="row2"><button class="linkbtn" type="button" id="up-later" style="font-size:15px">Later</button><button class="primary" type="button" id="up-now" style="height:44px;font-size:15px">Update now</button></div>
+  </div>
+</div>
+
 <div class="modal" id="checklist" hidden role="dialog" aria-modal="true" aria-labelledby="cl-title">
   <div class="sheet">
     <h2 class="h" id="cl-title">Call checklist</h2>
@@ -471,6 +479,15 @@ function renderRecs(){
 $("q").oninput = renderRecs;
 $("updatebtn").onclick = () => api() && api().update();
 
+// -- update pop-up: once per app start, never during a call -------------------
+let updateOffered = false, updatePopShown = false;
+function offerUpdate(){
+  if (!updateOffered || updatePopShown || on) return;
+  updatePopShown = true; $("checklist").hidden = true; $("updatepop").hidden = false; $("up-now").focus();
+}
+$("up-now").onclick = () => { $("updatepop").hidden = true; api() && api().update(); };
+$("up-later").onclick = () => $("updatepop").hidden = true;
+
 // -- call checklist (best practices) ------------------------------------------
 const SOUND = isMac ? "System Settings → Sound" : "Windows Settings → System → Sound";
 const SETUP_ITEMS = [
@@ -498,11 +515,11 @@ function openChecklist(){ renderChecklist(); $("checklist").hidden = false; $("c
 $("checkbtn").onclick = openChecklist;
 $("cl-close").onclick = () => $("checklist").hidden = true;
 $("checklist").onclick = (e) => { if (e.target.id === "checklist") $("checklist").hidden = true; };
-document.addEventListener("keydown", (e) => { if (e.key === "Escape") $("checklist").hidden = true; });
+document.addEventListener("keydown", (e) => { if (e.key === "Escape") { $("checklist").hidden = true; $("updatepop").hidden = true; } });
 async function loadChecklist(){
   ticks = (api() && api().get_checklist && await api().get_checklist()) || {};
   renderChecklist();
-  if (SETUP.some(id => !ticks[id]) && !on) openChecklist();   // opens by itself until setup is done
+  if (SETUP.some(id => !ticks[id]) && !on && $("updatepop").hidden) openChecklist();   // opens by itself until setup is done
 }
 $("reportbtn").onclick = async () => {
   const r = api() ? await api().export_report() : {ok: false, message: "Not available here"};
@@ -553,7 +570,7 @@ window.onCopilotEvent = (e) => {
       $("livetitle").textContent = m ? m.title : "Call";
     }
     else if (e.state === "off"){
-      setOn(false); cards = []; starred = []; render(); $("plainbox").innerHTML = ""; $("transcript").innerHTML = ""; $("heard").textContent = "";
+      setOn(false); cards = []; starred = []; render(); setTimeout(offerUpdate, 1500); $("plainbox").innerHTML = ""; $("transcript").innerHTML = ""; $("heard").textContent = "";
       all(".bars i").forEach(b => b.style.height = "3px"); go("home");
     }
     else if (e.state === "skipped"){ notice(`Skipped ${e.seconds}s of audio to keep up`); }
@@ -577,6 +594,8 @@ window.onCopilotEvent = (e) => {
     all("[data-ver]").forEach(v => v.textContent = "v1");   // the exact build stays in the app log
   } else if (e.type === "update"){
     $("updatebar").hidden = false;
+    $("up-text").textContent = `About ${e.size_mb} MB; it takes a few minutes and replaces this one. Your recordings and sign-in stay.`;
+    updateOffered = true; offerUpdate();
     $("updatetext").textContent = `A new version of Call Copilot is ready (about ${e.size_mb} MB). It replaces this one; your recordings and sign-in stay.`;
   } else if (e.type === "update_status"){
     const b = $("updatebtn");
