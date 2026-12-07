@@ -24,7 +24,7 @@ import knowledge  # noqa: E402
 import recordings  # noqa: E402
 from diagnostics import CallDiagnostics  # noqa: E402
 import numpy as np  # noqa: E402
-from audio import FileSource, MacMicSource, MacSystemSource, WindowsSource  # noqa: E402
+from audio import ActiveDevicePicker, FileSource, MacMicSource, MacSystemSource, WindowsSource  # noqa: E402
 from transcriber import LiveTranscriber  # noqa: E402
 
 SUGGEST_EVERY_S = 75      # how often a new stretch of conversation is analysed
@@ -138,6 +138,8 @@ class CallSession:
                 threading.Thread(target=self._suggest_loop, daemon=True).start()
                 threading.Thread(target=self._check_papers, daemon=True).start()
             self.last_heard = {s.speaker: time.time() for s in self.sources}
+            self._log_devices()
+            picker, device_now = ActiveDevicePicker(), ""
             warned = ""
             while self.running:
                 try:
@@ -147,6 +149,8 @@ class CallSession:
                     if lag > SLOW_LAG_S and tr.use_faster_model():
                         self.diag.event("slow", lag_s=round(lag, 1), action="switched to the faster model")
                         self.events({"type": "status", "state": "listening", "model": tr.model_name})
+                        self.events({"type": "warning", "message": "Transcription was falling behind, so the "
+                                     "Copilot switched to its lighter speech model to stay live."})
                     if lag > MAX_LAG_S and not self.test_wav:
                         skipped = self._skip_to_now()
                         self.diag.skip(lag, skipped)
@@ -155,6 +159,11 @@ class CallSession:
                                      "was skipped to stay live."})
                         continue
                     rms = float(np.sqrt(np.mean(chunk.samples ** 2))) if len(chunk.samples) else 0.0
+                    if chunk.speaker == "Them" and not picker.keep(chunk.device, rms, time.time()):
+                        continue   # another speaker device is the one carrying the call
+                    if chunk.device and chunk.speaker == "Them" and chunk.device != device_now:
+                        device_now = chunk.device
+                        self.diag.event("call_audio_device", name=device_now)
                     self.diag.level(chunk.speaker, rms)
                     self.events({"type": "level", "speaker": chunk.speaker, "level": min(1.0, (rms / 0.12) ** 0.5)})
                     if rms >= HEARD_RMS:
@@ -172,6 +181,19 @@ class CallSession:
         except Exception as e:  # surface, don't crash the window
             self.events({"type": "error", "message": f"{type(e).__name__}: {e}"})
             self.running = False
+
+    def _log_devices(self) -> None:
+        """Which microphone and speakers this computer offers (names only), for diagnosing
+        'nothing from my microphone' and similar problems."""
+        if self.test_wav:
+            return
+        try:
+            import soundcard as sc
+            self.diag.event("devices", microphone=str(sc.default_microphone().name),
+                            microphones=[str(m.name) for m in sc.all_microphones()][:8],
+                            speakers=[str(x.name) for x in sc.all_speakers()][:8])
+        except Exception as e:
+            self.diag.event("devices", error=type(e).__name__)
 
     def _self_check(self) -> str:
         """Before listening: can we reach Claude with this key? Returns a problem or ''."""

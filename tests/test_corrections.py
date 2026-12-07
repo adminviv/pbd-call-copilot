@@ -22,6 +22,10 @@ CASES = [
     ("the PVD Project", "the PBD Project"),
     ("I'm Andrew Lonnecker", "I'm Andrew Longenecker"),
     ("a proxy for the outcome", "a proxy for the outcome"),          # ordinary words stay
+    ("PEX2, PEX2, PEX2, PEX2, PEX2, PEX2, PEX2, PEX2, P", "PEX2, PEX2… P"),   # Andrew's Dec 4 loops
+    ("All right, all right, all right, all right, all right", "All right, all right…"),
+    ("PEX1, PEX2, PEX2, PEX2, PEX2", "PEX1, PEX2, PEX2…"),
+    ("that that is fine", "that that is fine"),                   # a normal double stays
 ]
 failed = 0
 for heard, want in CASES:

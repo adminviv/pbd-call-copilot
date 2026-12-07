@@ -16,7 +16,9 @@ import sys
 import threading
 import time
 import wave
+from collections import deque
 from dataclasses import dataclass
+from typing import Deque, Dict
 
 import numpy as np
 from pathlib import Path
@@ -30,6 +32,37 @@ class Chunk:
     speaker: str
     samples: np.ndarray  # float32 mono at RATE
     t: float             # seconds since the session started
+    device: str = ""     # which sound device it came from (Windows loopback can have several)
+
+
+class ActiveDevicePicker:
+    """Windows can deliver the other side of the call from several speaker devices at once
+    (laptop speakers, headset, HDMI, Zoom's virtual device), some carrying the call and some
+    only silence. Mixing them into one stream chops the speech into 1-2 word fragments and
+    multiplies the work (Andrew's calls on Dec 4). This keeps only the device that is
+    actually carrying the sound, and switches when the call moves to another device."""
+
+    WINDOW = 6          # blocks (3 s) of loudness compared
+    SWITCH = 2.0        # another device must be this much louder to take over
+    STALE_S = 2.0       # a device that stopped delivering is dropped
+
+    def __init__(self):
+        self.recent: Dict[str, Deque[float]] = {}
+        self.seen: Dict[str, float] = {}
+        self.current = ""
+
+    def keep(self, device: str, rms: float, now: float) -> bool:
+        if not device:
+            return True
+        self.recent.setdefault(device, deque(maxlen=self.WINDOW)).append(rms)
+        self.seen[device] = now
+        live = {d: sum(q) / len(q) for d, q in self.recent.items() if now - self.seen[d] <= self.STALE_S}
+        if self.current not in live:
+            self.current = max(live, key=live.get)
+        best = max(live, key=live.get)
+        if best != self.current and live[best] > self.SWITCH * live[self.current] + 1e-4:
+            self.current = best
+        return device == self.current
 
 
 class _Source(threading.Thread):
@@ -74,12 +107,13 @@ class WindowsSource(_Source):
 
     def _record(self, device) -> None:
         frames = int(RATE * BLOCK_SECONDS)
+        name = str(getattr(device, "name", "") or "")
         try:
             with device.recorder(samplerate=RATE, channels=1, blocksize=frames) as rec:
                 while not self.stop_event.is_set():
                     data = rec.record(numframes=frames)
                     mono = data.mean(axis=1) if data.ndim > 1 else data
-                    self.out.put(Chunk(self.speaker, mono.astype(np.float32), time.time() - self.t0))
+                    self.out.put(Chunk(self.speaker, mono.astype(np.float32), time.time() - self.t0, name))
         except Exception:
             if not self.loopback:
                 raise   # no microphone at all: let the session report it

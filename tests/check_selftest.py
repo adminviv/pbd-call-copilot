@@ -45,10 +45,12 @@ def main(path: str) -> int:
         ("main speech model (Parakeet) is in use", bool(listening) and "Parakeet" in listening.get("model", ""),
          listening.get("model", "") if listening else "never listened"),
         ("sound bars get real levels", any(e["type"] == "level" and e["level"] > 0.1 for e in run), ""),
-        ("secure connections work (Google, Europe PMC, NCBI) and sign-in client is bundled",
-         bool(netcheck) and all(netcheck[0].get(k) for k in ("google", "europepmc", "ncbi", "calendar_client")),
-         ", ".join(k for k in ("google", "europepmc", "ncbi", "calendar_client")
-                   if not (netcheck and netcheck[0].get(k))) or ""),
+        # Europe PMC is a third-party service that has outages (Dec 2026); Google and NCBI
+        # already prove the packaged app's secure connections work, so it is reported, not required.
+        ("secure connections work (Google, NCBI) and sign-in client is bundled",
+         bool(netcheck) and all(netcheck[0].get(k) for k in ("google", "ncbi", "calendar_client")),
+         ", ".join(k for k in ("google", "ncbi", "calendar_client") if not (netcheck and netcheck[0].get(k)))
+         + ("" if (netcheck and netcheck[0].get("europepmc")) else " (note: Europe PMC unreachable)")),
         ("off during start-up stops everything", not leaked,
          "; ".join(f"{e['type']} {e.get('state') or e.get('text', '')[:40]} at +{e['at'] - off_at:.1f}s"
                    for e in leaked)),
