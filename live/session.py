@@ -211,7 +211,8 @@ class CallSession:
 
     def _check_papers(self) -> None:
         """Warn (don't stop) if no paper source works: cards would have no paper links."""
-        if knowledge.PEROXIOS_DB.exists() or knowledge.search_europepmc(["peroxisome"], limit=1):
+        if (knowledge.PEROXIOS_DB.exists() or knowledge.search_europepmc(["peroxisome"], limit=1)
+                or knowledge.search_pubmed(["peroxisome"], limit=1)):
             return
         self.events({"type": "warning", "message":
                      "Can't reach the paper search, so suggestions may come without paper links."})

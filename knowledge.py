@@ -14,6 +14,8 @@ from __future__ import annotations
 import json
 import re
 import sqlite3
+import time
+import xml.etree.ElementTree as ET
 import urllib.parse
 import urllib.request
 from pathlib import Path
@@ -113,18 +115,24 @@ def _epmc_query(terms: List[str]) -> str:
     return f"({' OR '.join(groups)}) AND IN_PMC:y AND SRC:MED" if groups else ""
 
 
+_EPMC_DOWN_UNTIL = 0.0   # after a failure, don't make every round wait for Europe PMC again
+EPMC_PAUSE_S = 600
+
+
 def search_europepmc(terms: List[str], limit: int = 10) -> List[Dict]:
     """Papers from Europe PMC (free, public). Works on any computer with internet,
     so a fresh install needs no private library. Every hit has a PMC ID, which
     verify.py then checks against NCBI before a card can cite it."""
+    global _EPMC_DOWN_UNTIL
     query = _epmc_query(terms)
-    if not query:
+    if not query or time.time() < _EPMC_DOWN_UNTIL:
         return []
     try:
         results = net.get(EUROPEPMC, params={"query": query, "format": "json", "resultType": "core",
                                              "pageSize": limit}, timeout=10).get("resultList", {}).get("result", [])
     except Exception:
-        return []   # offline: the card writer simply gets fewer papers
+        _EPMC_DOWN_UNTIL = time.time() + EPMC_PAUSE_S   # down or offline: PubMed takes over for a while
+        return []
     out = []
     for r in results:
         if not r.get("pmcid") or not r.get("abstractText"):
@@ -138,10 +146,65 @@ def search_europepmc(terms: List[str], limit: int = 10) -> List[Dict]:
     return out
 
 
+EUTILS = "https://eutils.ncbi.nlm.nih.gov/entrez/eutils/"
+
+
+def _pubmed_query(terms: List[str]) -> str:
+    groups = []
+    for term in terms:
+        words = [w for w in _clean(term).split() if len(w) > 1]
+        if words:
+            groups.append("(" + " AND ".join(f'"{w}"[Title/Abstract]' for w in words) + ")")
+    return " OR ".join(groups)
+
+
+def search_pubmed(terms: List[str], limit: int = 10) -> List[Dict]:
+    """Backup when Europe PMC is down (it was, Oct 27 and Dec 2026): the same kind of papers
+    from NCBI PubMed Central, with abstracts from PubMed. Every hit has a PMC ID, so the
+    same NCBI citation check applies before a card can cite it."""
+    query = _pubmed_query(terms)
+    if not query:
+        return []
+    try:
+        ids = net.get(EUTILS + "esearch.fcgi", params={"db": "pmc", "term": query, "retmax": limit,
+                                                         "sort": "relevance", "retmode": "json"},
+                      timeout=10).get("esearchresult", {}).get("idlist", [])
+        if not ids:
+            return []
+        summ = net.get(EUTILS + "esummary.fcgi", params={"db": "pmc", "id": ",".join(ids), "retmode": "json"},
+                       timeout=10).get("result", {})
+        papers = {}
+        for i in ids:
+            r = summ.get(i) or {}
+            pmid = next((a.get("value") for a in r.get("articleids", []) if a.get("idtype") == "pmid"), None)
+            if pmid and r.get("title"):
+                papers[pmid] = {"source": "PubMed", "pmcid": f"PMC{i}", "pmid": pmid,
+                                "doi": next((a.get("value") for a in r.get("articleids", []) if a.get("idtype") == "doi"), None),
+                                "title": re.sub(r"<[^>]+>", "", r["title"]).strip(),
+                                "authors": ", ".join(a.get("name", "") for a in (r.get("authors") or [])[:6]),
+                                "year": (r.get("pubdate") or "")[:4]}
+        if not papers:
+            return []
+        req = urllib.request.Request(EUTILS + "efetch.fcgi?" + urllib.parse.urlencode(
+            {"db": "pubmed", "id": ",".join(papers), "retmode": "xml"}), headers={"User-Agent": "PBD-Call-Copilot"})
+        with urllib.request.urlopen(req, timeout=15, context=net._CONTEXT) as resp:
+            root = ET.fromstring(resp.read())
+    except Exception:
+        return []
+    out = []
+    for art in root.iter("PubmedArticle"):
+        pmid = art.findtext(".//MedlineCitation/PMID")
+        abstract = " ".join("".join(t.itertext()) for t in art.iter("AbstractText")).strip()
+        if pmid in papers and abstract:
+            out.append({**papers[pmid], "text": abstract[:1500]})
+    return out
+
+
 def search_all(terms: List[str], max_papers: int = 12) -> List[Dict]:
-    """Local libraries first (if this computer has them), then Europe PMC.
-    One entry per paper; local wins on duplicates."""
+    """Local libraries first (if this computer has them), then Europe PMC, and PubMed when
+    Europe PMC is down or finds nothing. One entry per paper; local wins on duplicates."""
     merged: Dict[str, Dict] = {}
-    for hit in search_peroxios(terms) + search_pex10(terms) + search_europepmc(terms):
+    online = search_europepmc(terms) or search_pubmed(terms)
+    for hit in search_peroxios(terms) + search_pex10(terms) + online:
         merged.setdefault(hit["pmcid"], hit)
     return list(merged.values())[:max_papers]
