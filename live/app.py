@@ -77,6 +77,7 @@ import updater  # noqa: E402
 import diagnostics  # noqa: E402
 from session import CallSession  # noqa: E402
 
+CHECKLIST = Path.home() / ".pbd-copilot" / "checklist.json"   # ticks in the in-app "Call checklist"
 APP_VERSION = "dev"   # the release build writes the real number here
 IS_WINDOWS = sys.platform.startswith("win")
 IS_MAC = sys.platform == "darwin"
@@ -104,6 +105,20 @@ class Api:
 
     def star_recording(self, call_id: str, ask: str):
         return recordings.toggle_star(call_id, ask)
+
+    def get_checklist(self) -> dict:
+        """Which best-practice items Andrew has ticked (saved on this computer)."""
+        try:
+            return json.loads(CHECKLIST.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return {}
+
+    def set_check(self, item: str, done: bool) -> dict:
+        ticks = self.get_checklist()
+        ticks[str(item)[:40]] = bool(done)
+        CHECKLIST.parent.mkdir(parents=True, exist_ok=True)
+        CHECKLIST.write_text(json.dumps(ticks), encoding="utf-8")
+        return ticks
 
     def export_report(self) -> dict:
         """'Report a problem': the log and each call's diagnostics (no words from any call) in one

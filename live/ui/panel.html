@@ -43,6 +43,19 @@ button:focus-visible,a:focus-visible,input:focus-visible,summary:focus-visible{o
 .notice{margin:14px 24px 0;padding:12px 16px;font-size:14px;line-height:1.45;background:linear-gradient(100deg,#FBF0C8 0%,#FFF9E6 100%);border:1px solid #EAD48A;color:#5C4500}
 .notice.bad{background:linear-gradient(100deg,#FBE3E0 0%,#FFF5F3 100%);border-color:#EBB3AC;color:var(--bad)}
 .notice.good{background:var(--tint);border-color:#B9DDE3;color:#0D4F5C}
+/* call checklist */
+.modal{position:fixed;inset:0;background:rgba(20,33,47,.35);display:flex;align-items:center;justify-content:center;padding:20px;z-index:10}
+.modal[hidden]{display:none}
+.sheet{width:100%;max-width:620px;max-height:100%;overflow:auto;background:#fff;box-shadow:0 24px 60px rgba(20,53,117,.25);padding:22px 24px}
+.sheet h2{margin:0 0 4px;font-size:22px}
+.sheet .lead{margin:0 0 12px;color:var(--muted);font-size:14px}
+.sheet h3{margin:16px 0 6px;font-size:13px;letter-spacing:.08em;text-transform:uppercase;color:var(--teal)}
+.check{display:flex;gap:12px;align-items:flex-start;padding:10px 4px;border-bottom:1px solid var(--line);cursor:pointer;font-size:15px;line-height:1.45}
+.check input{width:20px;height:20px;margin:2px 0 0;accent-color:#04849E;flex-shrink:0}
+.check b{display:block}
+.check span span{color:var(--muted);font-size:14px}
+.check.done b{color:var(--muted);text-decoration:line-through}
+.sheet .row2{display:flex;justify-content:space-between;align-items:center;margin-top:16px}
 /* update */
 .updatebar{display:flex;align-items:center;gap:14px;padding:14px 18px;background:var(--tint);border:1px solid #B9DDE3;font-size:15px;color:#0D4F5C}
 .updatebar .primary{height:40px;font-size:15px;padding:0 18px;margin-left:auto;white-space:nowrap;flex-shrink:0}
@@ -199,7 +212,7 @@ details.tx div{padding:0 18px 14px;font-size:14px;line-height:1.6;color:var(--bo
       </div>
     </div>
   </div>
-  <footer><span data-ver>v1</span><button class="linkbtn" type="button" id="reportbtn">Report a problem</button><span data-share>Hidden from screen share</span></footer>
+  <footer><span data-ver>v1</span><button class="linkbtn" type="button" id="checkbtn">Call checklist</button><button class="linkbtn" type="button" id="reportbtn">Report a problem</button><span data-share>Hidden from screen share</span></footer>
 </section>
 
 <!-- 2 · Listening -->
@@ -269,6 +282,15 @@ details.tx div{padding:0 18px 14px;font-size:14px;line-height:1.6;color:var(--bo
   </div>
   <div class="scroll"><div class="list detail" id="recdetail"></div></div>
 </section>
+
+<div class="modal" id="checklist" hidden role="dialog" aria-modal="true" aria-labelledby="cl-title">
+  <div class="sheet">
+    <h2 class="h" id="cl-title">Call checklist</h2>
+    <p class="lead">A few habits that make the Copilot work best. Tick each one as you do it; this opens by itself until the setup steps are done.</p>
+    <div id="cl-items"></div>
+    <div class="row2"><span id="cl-count" style="font-size:14px;color:var(--muted)"></span><button class="primary" type="button" id="cl-close" style="height:44px;font-size:15px">Done</button></div>
+  </div>
+</div>
 
 <script>
 const $ = (id) => document.getElementById(id);
@@ -446,6 +468,44 @@ function renderRecs(){
 }
 $("q").oninput = renderRecs;
 $("updatebtn").onclick = () => api() && api().update();
+
+// -- call checklist (best practices) ------------------------------------------
+const SOUND = isMac ? "System Settings → Sound" : "Windows Settings → System → Sound";
+const CHECKS = [
+  ["Once, on this computer", [
+    ["mic", "Your microphone is the default", `In ${SOUND} → Input, choose the microphone you talk into (e.g. your headset), and pick the same one in Zoom/Teams. The Copilot listens to the default microphone.`],
+    ["speakers", "Your speakers or headset are the default", `In ${SOUND} → Output, choose where you hear the call, matching Zoom/Teams.`],
+    ["updates", "Install updates when asked", "When Home shows Update, click it before your next call."]]],
+  ["For each call", [
+    ["agenda", "One line in the calendar invite on what the call is for", "e.g. \"Demo of Zollie's paper-search tool; explore joint fundraising\". The Copilot reads the invite."],
+    ["guests", "Guests are on the invite", "It works on confirmed meetings: you accepted, 2+ people, a Zoom/Teams/Meet link. Guest names bring in what PBD knows about them."],
+    ["timing", "Switch on when the real conversation starts", "Suggestions need about a minute of the other person talking."],
+    ["power", "Laptop plugged in, heavy apps closed", "Transcription runs on this computer; on battery it slows down."],
+    ["share", "Share one window, not your whole screen", "Keeps the Copilot private."]]],
+  ["After a call", [
+    ["report", "If something went wrong: Report a problem", "Click it on Home and email the file to Genevieve. It has no words from the call, only timings and errors."],
+    ["star", "Star good questions", "Save for follow-up keeps them in Recordings; Copy notes turns them into a list."]]],
+];
+const SETUP = ["mic", "speakers", "updates"];
+let ticks = {};
+function renderChecklist(){
+  $("cl-items").innerHTML = CHECKS.map(([group, items]) => `<h3>${esc(group)}</h3>` + items.map(([id, title, help]) =>
+    `<label class="check ${ticks[id] ? "done" : ""}"><input type="checkbox" data-check="${id}" ${ticks[id] ? "checked" : ""}><span><b>${esc(title)}</b><span>${esc(help)}</span></span></label>`).join("")).join("");
+  const n = CHECKS.reduce((a, [, items]) => a + items.length, 0), done = Object.values(ticks).filter(Boolean).length;
+  $("cl-count").textContent = `${done} of ${n} done`;
+  $("checkbtn").textContent = done >= n ? "Call checklist ✓" : `Call checklist (${done} of ${n})`;
+  all("[data-check]").forEach(b => b.onchange = async () => { ticks = (api() && await api().set_check(b.dataset.check, b.checked)) || Object.assign(ticks, {[b.dataset.check]: b.checked}); renderChecklist(); });
+}
+function openChecklist(){ renderChecklist(); $("checklist").hidden = false; $("cl-close").focus(); }
+$("checkbtn").onclick = openChecklist;
+$("cl-close").onclick = () => $("checklist").hidden = true;
+$("checklist").onclick = (e) => { if (e.target.id === "checklist") $("checklist").hidden = true; };
+document.addEventListener("keydown", (e) => { if (e.key === "Escape") $("checklist").hidden = true; });
+async function loadChecklist(){
+  ticks = (api() && api().get_checklist && await api().get_checklist()) || {};
+  renderChecklist();
+  if (SETUP.some(id => !ticks[id]) && !on) openChecklist();   // opens by itself until setup is done
+}
 $("reportbtn").onclick = async () => {
   const r = api() ? await api().export_report() : {ok: false, message: "Not available here"};
   notice(r.ok ? `Saved "${r.name}" to your Desktop. Please email it to Genevieve. It contains no words from your calls, only timings, settings and errors.` : r.message, r.ok ? "good" : "bad");
@@ -511,6 +571,8 @@ window.onCopilotEvent = (e) => {
     render();
   } else if (e.type === "error" || e.type === "warning"){
     notice(e.message, e.type === "error" ? "bad" : "");
+    if (/microphone|other side of the call|hearing anything/i.test(e.message || ""))
+      all("[data-notice]").forEach(n => { const b = document.createElement("button"); b.className = "linkbtn"; b.textContent = " Open the call checklist"; b.onclick = openChecklist; n.appendChild(b); });
   } else if (e.type === "ok"){
     notice("");
   } else if (e.type === "version"){
@@ -533,7 +595,7 @@ window.onCopilotEvent = (e) => {
     bars.forEach((b, i) => b.style.height = Math.max(3, h - [3, 0, 2][i]) + "px");
   }
 };
-window.addEventListener("pywebviewready", loadRecs);
+window.addEventListener("pywebviewready", () => { loadRecs(); loadChecklist(); });
 </script>
 </body>
 </html>
