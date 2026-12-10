@@ -1,0 +1,57 @@
+# Proves the in-app Update button works on Windows, end to end, the way Andrew uses it:
+# install the latest release, start it with --update-test (it pretends to be out of date and
+# runs the Update now code by itself), then check that it downloaded the update, quit,
+# installed it over itself and reopened.
+name: Update test (Windows)
+
+on:
+  workflow_run:
+    workflows: [Build]
+    types: [completed]
+  workflow_dispatch:
+
+jobs:
+  update-windows:
+    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - name: Install the latest release, as a user would
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download -R ${{ github.repository }} -p PBD-Call-Copilot-Setup.exe
+          Start-Process .\PBD-Call-Copilot-Setup.exe -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART' -Wait
+          $exe = "$env:LOCALAPPDATA\Programs\PBD Call Copilot\PBD Call Copilot.exe"
+          if (-not (Test-Path $exe)) { Write-Error "not installed"; exit 1 }
+          $key = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\{E9EA93A9-EFEC-4F54-ABEC-6E65A390730B}_is1'
+          "Installed version: $((Get-ItemProperty $key).DisplayVersion)"
+
+      - name: Start it and let it update itself
+        shell: pwsh
+        run: |
+          $exe = "$env:LOCALAPPDATA\Programs\PBD Call Copilot\PBD Call Copilot.exe"
+          $installLog = Join-Path $env:TEMP 'pbd-copilot-update-install.log'
+          Remove-Item $installLog -ErrorAction SilentlyContinue
+          $old = Start-Process $exe -ArgumentList '--update-test' -PassThru
+          "Started the app (process $($old.Id))"
+          $deadline = (Get-Date).AddMinutes(20)
+          while (-not $old.HasExited -and (Get-Date) -lt $deadline) { Start-Sleep 5 }
+          $quitAt = Get-Date
+          "1. App quit to install the update: $($old.HasExited)"
+          $new = $null
+          while (-not $new -and (Get-Date) -lt $deadline) {
+            Start-Sleep 5
+            $new = Get-Process 'PBD Call Copilot' -ErrorAction SilentlyContinue | Where-Object { $_.Id -ne $old.Id -and $_.StartTime -gt $quitAt.AddSeconds(-5) } | Select-Object -First 1
+          }
+          "2. Installer log written: $(Test-Path $installLog)"
+          $ok = (Test-Path $installLog) -and (Select-String -Path $installLog -Pattern 'Installation process succeeded' -Quiet)
+          "3. Installer reports success: $ok"
+          "4. New version reopened by itself: $([bool]$new)"
+          $appLog = "$env:USERPROFILE\.pbd-copilot\app.log"
+          if (Test-Path $appLog) { "--- app.log (update lines)"; Select-String -Path $appLog -Pattern 'update' | Select-Object -Last 10 | ForEach-Object { $_.Line } }
+          if (Test-Path $installLog) { "--- installer log (last lines)"; Get-Content $installLog -Tail 15 }
+          if ($new) { Stop-Process -Id $new.Id -Force }
+          if (-not ($old.HasExited -and $ok -and $new)) { Write-Error "In-app update did not complete"; exit 1 }
+          "PASS: the in-app update downloaded, installed over the app and reopened it"

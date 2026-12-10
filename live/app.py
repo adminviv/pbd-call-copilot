@@ -183,7 +183,8 @@ class Api:
 
 
 class CopilotApp:
-    def __init__(self, test_wav=None, report=None, offline=False):
+    def __init__(self, test_wav=None, report=None, offline=False, update_test=False):
+        self.update_test = update_test   # release test only: update this installed app by itself
         self.test_wav = test_wav
         self.report = report          # self-test: write every event here, then quit
         self.offline = offline
@@ -299,6 +300,20 @@ class CopilotApp:
                 log.exception("update check failed")   # offline etc.: try again later
             time.sleep(6 * 3600)
 
+    def _update_test(self) -> None:
+        """Release test (.github/workflows/update-test.yml): exactly what Update now does,
+        started without a click. Pretends to be version 1.0.0 so the latest release is offered."""
+        try:
+            found = updater.check("1.0.0")
+        except Exception:
+            log.exception("update test: check failed")
+            found = None
+        log.info("update test: offered %s", found and found["version"])
+        if not found:
+            os._exit(3)
+        self.pending_update = found
+        self.run_update()
+
     def run_update(self) -> None:
         found = getattr(self, "pending_update", None)
         if not found:
@@ -367,8 +382,10 @@ class CopilotApp:
                      lambda: threading.Thread(target=self.hotkey, name="hotkey", daemon=True).start(),
                      lambda: None if self.test_wav else
                      threading.Thread(target=self.watch_calendar, name="calendar", daemon=True).start(),
-                     lambda: None if (self.test_wav or self.report) else
-                     threading.Thread(target=self.watch_updates, name="updates", daemon=True).start()):
+                     lambda: None if (self.test_wav or self.report or self.update_test) else
+                     threading.Thread(target=self.watch_updates, name="updates", daemon=True).start(),
+                     lambda: None if not self.update_test else
+                     threading.Thread(target=self._update_test, name="update-test", daemon=True).start()):
             try:
                 step()
             except Exception:
@@ -429,5 +446,7 @@ if __name__ == "__main__":
     ap.add_argument("--test-wav", help="replay this .wav as if it were a live call")
     ap.add_argument("--self-test", metavar="REPORT", help="with --test-wav: record all events to REPORT and quit")
     ap.add_argument("--no-claude", action="store_true", help="self-test audio and speech-to-text only")
+    ap.add_argument("--update-test", action="store_true",
+                    help="release test: pretend to be out of date and run the Update button's code by itself")
     a = ap.parse_args()
-    CopilotApp(a.test_wav, report=a.self_test, offline=a.no_claude).run()
+    CopilotApp(a.test_wav, report=a.self_test, offline=a.no_claude, update_test=a.update_test).run()

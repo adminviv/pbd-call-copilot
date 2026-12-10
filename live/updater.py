@@ -26,6 +26,7 @@ log = logging.getLogger("copilot")
 REPO = "adminviv/pbd-call-copilot"
 LATEST = f"https://api.github.com/repos/{REPO}/releases/latest"
 FOLDER = Path.home() / ".pbd-copilot" / "update"
+INSTALL_LOG = Path(tempfile.gettempdir()) / "pbd-copilot-update-install.log"   # Windows installer's own log
 
 
 def asset_name() -> str:
@@ -91,7 +92,7 @@ def install_and_restart(package: Path) -> None:
         script.write_text(
             "@echo off\r\n"
             f":wait\r\ntasklist /FI \"PID eq {pid}\" | find \"{pid}\" >nul && (timeout /t 1 >nul & goto wait)\r\n"
-            f"\"{package}\" /VERYSILENT /SUPPRESSMSGBOXES /NORESTART\r\n"
+            f"\"{package}\" /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /LOG=\"{INSTALL_LOG}\"\r\n"
             f"start \"\" \"{exe}\"\r\n", encoding="ascii")
         subprocess.Popen(["cmd", "/c", str(script)], creationflags=0x08000000 | 0x00000008)  # no window, detached
         return

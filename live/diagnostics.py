@@ -13,6 +13,7 @@ import os
 import platform
 import subprocess
 import sys
+import tempfile
 import time
 import zipfile
 from datetime import datetime
@@ -166,6 +167,9 @@ def export_report(recordings_folder: Path) -> Path:
         for name in ("app.log", "app.log.1", "issues.jsonl"):
             if (FOLDER / name).exists():
                 z.write(FOLDER / name, name)
+        install_log = Path(tempfile.gettempdir()) / "pbd-copilot-update-install.log"
+        if install_log.exists():   # how the last in-app update went (Windows installer log)
+            z.write(install_log, "update-install.log")
         z.writestr("machine.json", json.dumps(machine(), indent=1))
         calls = []
         for p in sorted(recordings_folder.glob("*.json"), reverse=True)[:30]:
