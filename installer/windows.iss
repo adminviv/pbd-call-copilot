@@ -35,4 +35,6 @@ Name: "{autoprograms}\PBD Call Copilot"; Filename: "{app}\PBD Call Copilot.exe"
 Name: "{autodesktop}\PBD Call Copilot"; Filename: "{app}\PBD Call Copilot.exe"; Tasks: desktopicon
 
 [Run]
+; In-app updates install silently: reopen the app afterwards (normal installs show a checkbox instead)
+Filename: "{app}\PBD Call Copilot.exe"; Flags: nowait; Check: WizardSilent
 Filename: "{app}\PBD Call Copilot.exe"; Description: "Open PBD Call Copilot now"; Flags: nowait postinstall skipifsilent

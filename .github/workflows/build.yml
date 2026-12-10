@@ -86,6 +86,7 @@ jobs:
         run: |
           Start-Process -FilePath .\PBD-Call-Copilot-Setup.exe -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART' -Wait
           if (-not (Test-Path "$env:LOCALAPPDATA\Programs\PBD Call Copilot\PBD Call Copilot.exe")) { throw "not installed" }
+          Start-Sleep 5; Get-Process 'PBD Call Copilot' -ErrorAction SilentlyContinue | Stop-Process -Force   # silent installs reopen the app; close that copy
       - name: Play the test call through the installed app
         shell: pwsh
         env:

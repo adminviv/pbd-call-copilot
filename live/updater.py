@@ -87,14 +87,13 @@ def install_and_restart(package: Path) -> None:
     """Start the hand-over script, then the caller must quit the app at once."""
     pid = os.getpid()
     if sys.platform.startswith("win"):
-        exe = sys.executable   # ...\PBD Call Copilot\PBD Call Copilot.exe
-        script = Path(tempfile.gettempdir()) / "pbd-copilot-update.cmd"
-        script.write_text(
-            "@echo off\r\n"
-            f":wait\r\ntasklist /FI \"PID eq {pid}\" | find \"{pid}\" >nul && (timeout /t 1 >nul & goto wait)\r\n"
-            f"\"{package}\" /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /LOG=\"{INSTALL_LOG}\"\r\n"
-            f"start \"\" \"{exe}\"\r\n", encoding="ascii")
-        subprocess.Popen(["cmd", "/c", str(script)], creationflags=0x08000000 | 0x00000008)  # no window, detached
+        # The installer does the hand-over itself: /CLOSEAPPLICATIONS closes this app if it is
+        # still running, and windows.iss reopens the app after a silent install. (A cmd script
+        # that waited for the app to quit did not run the installer on Windows; Dec 10 test.)
+        subprocess.Popen([str(package), "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/CLOSEAPPLICATIONS",
+                          f"/LOG={INSTALL_LOG}"],
+                         stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                         creationflags=0x00000008 | 0x00000200, close_fds=True)  # detached, own process group
         return
     app = Path(sys.executable).resolve().parents[2]          # .../PBD Call Copilot.app
     staging = FOLDER / "new"

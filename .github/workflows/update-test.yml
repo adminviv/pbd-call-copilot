@@ -25,6 +25,7 @@ jobs:
           Start-Process .\PBD-Call-Copilot-Setup.exe -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART' -Wait
           $exe = "$env:LOCALAPPDATA\Programs\PBD Call Copilot\PBD Call Copilot.exe"
           if (-not (Test-Path $exe)) { Write-Error "not installed"; exit 1 }
+          Start-Sleep 5; Get-Process 'PBD Call Copilot' -ErrorAction SilentlyContinue | Stop-Process -Force   # silent installs reopen the app; close that copy
           $key = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\{E9EA93A9-EFEC-4F54-ABEC-6E65A390730B}_is1'
           "Installed version: $((Get-ItemProperty $key).DisplayVersion)"
 
