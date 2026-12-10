@@ -1,0 +1,23 @@
+# On-demand experiment: does the Windows update hand-over work outside the packaged app?
+name: Debug update hand-over (Windows)
+on: workflow_dispatch
+jobs:
+  handover:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install the latest release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download -R ${{ github.repository }} -p PBD-Call-Copilot-Setup.exe
+          Start-Process .\PBD-Call-Copilot-Setup.exe -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART' -Wait
+      - name: Hand-over exactly as shipped
+        run: python tests/debug_handover.py PBD-Call-Copilot-Setup.exe "$env:LOCALAPPDATA\Programs\PBD Call Copilot\PBD Call Copilot.exe" exact
+      - name: Hand-over with its output captured
+        run: python tests/debug_handover.py PBD-Call-Copilot-Setup.exe "$env:LOCALAPPDATA\Programs\PBD Call Copilot\PBD Call Copilot.exe" capture
