@@ -55,7 +55,7 @@ jobs:
           --hidden-import net --hidden-import recordings --hidden-import corrections --hidden-import orgkb --hidden-import kbcrypt --hidden-import updater --hidden-import diagnostics --collect-data certifi
           --add-data "models;models"
           --collect-all faster_whisper --collect-all ctranslate2 --collect-all sherpa_onnx
-          --collect-all webview --collect-all soundcard
+          --collect-all webview --collect-all soundcard --collect-all sounddevice --collect-all _sounddevice_data
           --hidden-import pynput.keyboard._win32 --hidden-import pynput.mouse._win32
           live/app.py
       - name: Make the installer (Setup.exe)
@@ -156,7 +156,7 @@ jobs:
           --add-data "models:models"
           --add-binary "live/mac/pbd-syscap:mac"
           --collect-all faster_whisper --collect-all ctranslate2 --collect-all sherpa_onnx
-          --collect-all webview --collect-all soundcard
+          --collect-all webview --collect-all soundcard --collect-all sounddevice --collect-all _sounddevice_data
           --hidden-import pynput.keyboard._darwin --hidden-import pynput.mouse._darwin
           live/app.py
       - name: Add permission messages and sign

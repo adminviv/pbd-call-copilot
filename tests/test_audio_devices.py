@@ -39,5 +39,32 @@ feed(p4, 5, {"Headset": 0.05, "Speakers": 0.0})
 k = feed(p4, 5, {"Speakers": 0.001}, t0=8)           # headset unplugged: stops delivering
 check("unplugged device: falls back to one still delivering", k["Speakers"] >= 9)
 check("single source without a device name always kept", ActiveDevicePicker().keep("", 0.0, 0))
-print(f"\n{5 - failed}/5 checks passed")
+# Windows microphones soundcard refuses (AssertionError, e.g. Jabra Evolve Link) open via PortAudio
+import types  # noqa: E402
+import audio  # noqa: E402
+fake_sd = types.SimpleNamespace(
+    query_hostapis=lambda: [{"name": "MME"}, {"name": "Windows WASAPI"}],
+    query_devices=lambda: [
+        {"name": "Microsoft Sound Mapper - Input", "hostapi": 0, "max_input_channels": 2},
+        {"name": "Microphone (Jabra EVOLVE LINK)", "hostapi": 1, "max_input_channels": 1},
+        {"name": "Microphone (Jabra EVOLVE LINK)", "hostapi": 0, "max_input_channels": 1},
+        {"name": "Microphone Array (Realtek(R) Au", "hostapi": 0, "max_input_channels": 2},
+        {"name": "Speakers (Jabra EVOLVE LINK)", "hostapi": 0, "max_input_channels": 0}])
+sys.modules["sounddevice"] = fake_sd
+check("Jabra found by name, MME preferred", audio._portaudio_index("Microphone (Jabra EVOLVE LINK)") == 2)
+check("31-character MME name still matches",
+      audio._portaudio_index("Microphone Array (Realtek(R) Audio)") == 3)
+
+
+class Refusing:
+    name, isloopback = "Microphone (Jabra EVOLVE LINK)", False
+    def recorder(self, **kw):
+        raise AssertionError()
+
+
+opened = []
+audio._PortAudioRecorder = lambda index, frames: opened.append(index) or "portaudio"
+audio.sys.platform = "win32"
+check("refused Windows microphone falls back to PortAudio", audio.open_recorder(Refusing(), 8000) == "portaudio" and opened == [2])
+print(f"\n{8 - failed}/8 checks passed")
 sys.exit(1 if failed else 0)

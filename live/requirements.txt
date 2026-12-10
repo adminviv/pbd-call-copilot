@@ -4,6 +4,7 @@ faster-whisper>=1.2     # backup speech model
 sherpa-onnx>=1.12       # runs Parakeet, the main speech model
 numpy
 soundcard        # mic on both; speaker loopback on Windows (Mac uses mac/pbd-syscap)
+sounddevice      # PortAudio: Windows microphones soundcard can't open (e.g. Jabra Evolve Link)
 pywebview>=5     # the panel window (Edge WebView2 on Windows, WebKit on Mac)
 pynput           # Ctrl+Alt+P hotkey
 certifi                       # certificate bundle for secure connections inside the packaged app

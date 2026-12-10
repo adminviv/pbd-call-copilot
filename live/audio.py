@@ -114,13 +114,57 @@ def find_microphone(mic_id: str):
     return sc.default_microphone(), bool(mic_id)
 
 
+class _PortAudioRecorder:
+    """A microphone opened through PortAudio (the `sounddevice` package) instead of `soundcard`,
+    with the same `with ...: rec.record(numframes)` shape. Windows' MME layer converts any
+    device format to what we ask for, so it works for microphones `soundcard` refuses."""
+
+    def __init__(self, index: int, frames: int):
+        import sounddevice as sd
+        self.stream = sd.InputStream(device=index, samplerate=RATE, channels=1, dtype="float32",
+                                     blocksize=frames)
+
+    def __enter__(self):
+        self.stream.start()
+        return self
+
+    def __exit__(self, *exc):
+        self.stream.stop()
+        self.stream.close()
+
+    def record(self, numframes: int):
+        data, _overflowed = self.stream.read(numframes)
+        return data
+
+
+def _portaudio_index(name: str) -> int:
+    """The PortAudio input device with this name; MME first (it converts any format),
+    whose names are cut to 31 characters."""
+    import sounddevice as sd
+    apis = {i: a["name"] for i, a in enumerate(sd.query_hostapis())}
+    candidates = [(i, d) for i, d in enumerate(sd.query_devices()) if d["max_input_channels"] > 0
+                  and (d["name"] == name or name.startswith(d["name"]) or d["name"].startswith(name[:31]))]
+    candidates.sort(key=lambda c: (apis.get(c[1]["hostapi"], "") != "MME", len(c[1]["name"])))
+    if not candidates:
+        raise LookupError(f"no PortAudio input named like {name!r}")
+    return candidates[0][0]
+
+
 def open_recorder(device, frames: int):
-    """Mac audio only accepts small block sizes on some devices (e.g. an iPhone or headset
-    microphone); fall back to the device's own block size there."""
+    """Open a microphone (or loopback device) for 16 kHz mono recording.
+
+    - Mac: some devices (iPhone, headsets) only accept small block sizes: use the device's own.
+    - Windows: `soundcard` only accepts devices whose shared format is 32-bit float and raises
+      AssertionError otherwise - Andrew's Jabra Evolve Link (Dec 10). Such microphones are
+      opened through PortAudio instead."""
     try:
         return device.recorder(samplerate=RATE, channels=1, blocksize=frames)
     except TypeError:
         return device.recorder(samplerate=RATE, channels=1)
+    except AssertionError:
+        if not sys.platform.startswith("win") or getattr(device, "isloopback", False):
+            raise
+        return _PortAudioRecorder(_portaudio_index(str(device.name)), frames)
 
 
 def test_level(mic_id: str, seconds: float = 2.0) -> Dict:
