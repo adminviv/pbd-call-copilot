@@ -22,7 +22,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh release download -R ${{ github.repository }} -p PBD-Call-Copilot-Setup.exe
-          Start-Process .\PBD-Call-Copilot-Setup.exe -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART' -Wait
+          # Wait for the installer only: -Wait would also wait for the app a silent install reopens
+          (Start-Process -FilePath .\PBD-Call-Copilot-Setup.exe -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART' -PassThru).WaitForExit()
           $exe = "$env:LOCALAPPDATA\Programs\PBD Call Copilot\PBD Call Copilot.exe"
           if (-not (Test-Path $exe)) { Write-Error "not installed"; exit 1 }
           Start-Sleep 5; Get-Process 'PBD Call Copilot' -ErrorAction SilentlyContinue | Stop-Process -Force   # silent installs reopen the app; close that copy
