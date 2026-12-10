@@ -38,6 +38,18 @@ p4 = ActiveDevicePicker()
 feed(p4, 5, {"Headset": 0.05, "Speakers": 0.0})
 k = feed(p4, 5, {"Speakers": 0.001}, t0=8)           # headset unplugged: stops delivering
 check("unplugged device: falls back to one still delivering", k["Speakers"] >= 9)
+import random  # noqa: E402
+random.seed(7)
+p5 = ActiveDevicePicker()
+for k in range(8 * 60 * 2):                          # 8 min of quiet hiss on 4 devices
+    for d in ("Headset", "Speakers", "HDMI", "Zoom virtual"):
+        p5.keep(d, random.uniform(0, 0.0008), k * 0.5)
+check("quiet hiss on 4 devices does not make it jump around (Dec 7: 62 switches)", p5.switches <= 1)
+p6 = ActiveDevicePicker()
+for k in range(8 * 60 * 2):                          # speech on headset, short bursts elsewhere
+    p6.keep("Headset", 0.04 if k % 6 else 0.0, k * 0.5)
+    p6.keep("Speakers", 0.09 if k % 10 == 0 else 0.0, k * 0.5)
+check("short sound blips on another device do not steal the call", p6.switches <= 2)
 check("single source without a device name always kept", ActiveDevicePicker().keep("", 0.0, 0))
 # Windows microphones soundcard refuses (AssertionError, e.g. Jabra Evolve Link) open via PortAudio
 import types  # noqa: E402
@@ -66,5 +78,5 @@ opened = []
 audio._PortAudioRecorder = lambda index, frames: opened.append(index) or "portaudio"
 audio.sys.platform = "win32"
 check("refused Windows microphone falls back to PortAudio", audio.open_recorder(Refusing(), 8000) == "portaudio" and opened == [2])
-print(f"\n{8 - failed}/8 checks passed")
+print(f"\n{10 - failed}/10 checks passed")
 sys.exit(1 if failed else 0)

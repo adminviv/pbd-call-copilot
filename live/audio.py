@@ -45,11 +45,15 @@ class ActiveDevicePicker:
     WINDOW = 6          # blocks (3 s) of loudness compared
     SWITCH = 2.0        # another device must be this much louder to take over
     STALE_S = 2.0       # a device that stopped delivering is dropped
+    AUDIBLE = 0.003     # a device must carry real sound (not hiss) to take over
+    HOLD_S = 5.0        # after a switch, stay put this long (Dec 7: 62 switches in 8 min)
 
     def __init__(self):
         self.recent: Dict[str, Deque[float]] = {}
         self.seen: Dict[str, float] = {}
         self.current = ""
+        self.switched_at = -1e9
+        self.switches = 0
 
     def keep(self, device: str, rms: float, now: float) -> bool:
         if not device:
@@ -58,11 +62,17 @@ class ActiveDevicePicker:
         self.seen[device] = now
         live = {d: sum(q) / len(q) for d, q in self.recent.items() if now - self.seen[d] <= self.STALE_S}
         if self.current not in live:
-            self.current = max(live, key=live.get)
+            self._switch(max(live, key=live.get), now)
         best = max(live, key=live.get)
-        if best != self.current and live[best] > self.SWITCH * live[self.current] + 1e-4:
-            self.current = best
+        if (best != self.current and now - self.switched_at >= self.HOLD_S
+                and live[best] >= self.AUDIBLE and live[best] > self.SWITCH * live[self.current]):
+            self._switch(best, now)
         return device == self.current
+
+    def _switch(self, device: str, now: float) -> None:
+        if device != self.current:
+            self.switches += 1
+        self.current, self.switched_at = device, now
 
 
 # -- which microphone and speakers to use (chosen in the app's Sound settings) -----
