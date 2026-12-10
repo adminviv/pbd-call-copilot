@@ -32,9 +32,12 @@ os._exit(0)
 '''
 pyw = Path(sys.executable).with_name("pythonw.exe")
 t0 = time.time()
-app = subprocess.Popen([str(pyw), "-c", child])
-app.wait()
+err = Path(tempfile.gettempdir()) / "fake-app-stderr.txt"
+with open(err, "w") as ef:
+    app = subprocess.Popen([str(pyw), "-c", child], stderr=ef)
+    app.wait()
 print(f"fake app exited after {time.time() - t0:.1f}s with code {app.returncode}")
+print("--- fake app errors:\n" + (err.read_text(errors="replace") or "(none)"))
 for _ in range(60):
     if log.exists() and "Installation process succeeded" in log.read_text(errors="replace"):
         break
