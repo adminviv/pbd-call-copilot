@@ -65,6 +65,77 @@ class ActiveDevicePicker:
         return device == self.current
 
 
+# -- which microphone and speakers to use (chosen in the app's Sound settings) -----
+SETTINGS = Path.home() / ".pbd-copilot" / "devices.json"
+
+
+def chosen() -> Dict[str, str]:
+    """{"mic": id, "speaker": id}; "" means automatic (the system default microphone /
+    whichever speaker device is carrying the call)."""
+    try:
+        import json
+        d = json.loads(SETTINGS.read_text(encoding="utf-8"))
+        return {"mic": str(d.get("mic", "")), "speaker": str(d.get("speaker", ""))}
+    except (OSError, ValueError):
+        return {"mic": "", "speaker": ""}
+
+
+def choose(mic: str, speaker: str) -> Dict[str, str]:
+    import json
+    SETTINGS.parent.mkdir(parents=True, exist_ok=True)
+    SETTINGS.write_text(json.dumps({"mic": mic or "", "speaker": speaker or ""}), encoding="utf-8")
+    return chosen()
+
+
+def list_devices() -> Dict:
+    """The microphones and speakers this computer offers, for the Sound settings screen."""
+    import soundcard as sc
+    try:
+        default_mic = str(sc.default_microphone().id)
+    except Exception:
+        default_mic = ""
+    try:
+        default_spk = str(sc.default_speaker().id)
+    except Exception:
+        default_spk = ""
+    mics = [{"id": str(m.id), "name": str(m.name), "default": str(m.id) == default_mic}
+            for m in sc.all_microphones(include_loopback=False)]
+    spks = [{"id": str(x.id), "name": str(x.name), "default": str(x.id) == default_spk} for x in sc.all_speakers()]
+    return {"microphones": mics, "speakers": spks, "chosen": chosen()}
+
+
+def find_microphone(mic_id: str):
+    """The chosen microphone if it is connected, else the system default (and whether it fell back)."""
+    import soundcard as sc
+    if mic_id:
+        for m in sc.all_microphones(include_loopback=False):
+            if str(m.id) == mic_id:
+                return m, False
+    return sc.default_microphone(), bool(mic_id)
+
+
+def open_recorder(device, frames: int):
+    """Mac audio only accepts small block sizes on some devices (e.g. an iPhone or headset
+    microphone); fall back to the device's own block size there."""
+    try:
+        return device.recorder(samplerate=RATE, channels=1, blocksize=frames)
+    except TypeError:
+        return device.recorder(samplerate=RATE, channels=1)
+
+
+def test_level(mic_id: str, seconds: float = 2.0) -> Dict:
+    """Record a couple of seconds from a microphone so the user can see it hears them."""
+    mic, fell_back = find_microphone(mic_id)
+    frames = int(RATE * seconds)
+    with open_recorder(mic, int(RATE * BLOCK_SECONDS)) as rec:
+        data = rec.record(numframes=frames)
+    mono = data.mean(axis=1) if data.ndim > 1 else data
+    rms = float(np.sqrt(np.mean(mono ** 2))) if len(mono) else 0.0
+    peak = float(np.max(np.abs(mono))) if len(mono) else 0.0
+    return {"name": str(mic.name), "level": min(1.0, (rms / 0.12) ** 0.5), "peak": peak,
+            "heard": rms >= 0.006, "fell_back": fell_back}
+
+
 class _Source(threading.Thread):
     def __init__(self, speaker: str, out: "queue.Queue[Chunk]", t0: float):
         super().__init__(daemon=True)
@@ -78,16 +149,23 @@ class _Source(threading.Thread):
 class WindowsSource(_Source):
     """Microphone or speaker loopback through the `soundcard` package (WASAPI)."""
 
-    def __init__(self, speaker: str, out, t0: float, loopback: bool):
+    def __init__(self, speaker: str, out, t0: float, loopback: bool, device_id: str = ""):
         super().__init__(speaker, out, t0)
         self.loopback = loopback
+        self.device_id = device_id   # chosen in Sound settings; "" = automatic
 
     def run(self) -> None:
         import soundcard as sc  # Windows/WASAPI; imported here so tests run anywhere
 
         if not self.loopback:
-            self._record(sc.default_microphone())
+            self._record(find_microphone(self.device_id)[0])
             return
+        if self.device_id:   # one speaker/headset chosen in Sound settings: listen to it only
+            try:
+                self._record(sc.get_microphone(id=self.device_id, include_loopback=True))
+                return
+            except Exception:
+                pass   # not connected any more: fall back to following the call automatically
         # The other side of the call: listen on EVERY speaker/headset, not just the
         # default one. The most common "only hears one side" cause in similar apps is
         # Zoom playing through a headset that isn't the Windows default. WASAPI
@@ -109,7 +187,7 @@ class WindowsSource(_Source):
         frames = int(RATE * BLOCK_SECONDS)
         name = str(getattr(device, "name", "") or "")
         try:
-            with device.recorder(samplerate=RATE, channels=1, blocksize=frames) as rec:
+            with open_recorder(device, frames) as rec:
                 while not self.stop_event.is_set():
                     data = rec.record(numframes=frames)
                     mono = data.mean(axis=1) if data.ndim > 1 else data
@@ -123,11 +201,13 @@ class WindowsSource(_Source):
 class MacMicSource(_Source):
     """The Mac's microphone through `soundcard` (CoreAudio)."""
 
-    def run(self) -> None:
-        import soundcard as sc
+    def __init__(self, speaker: str, out, t0: float, device_id: str = ""):
+        super().__init__(speaker, out, t0)
+        self.device_id = device_id
 
+    def run(self) -> None:
         frames = int(RATE * BLOCK_SECONDS)
-        with sc.default_microphone().recorder(samplerate=RATE, channels=1, blocksize=frames) as rec:
+        with open_recorder(find_microphone(self.device_id)[0], frames) as rec:
             while not self.stop_event.is_set():
                 data = rec.record(numframes=frames)
                 mono = data.mean(axis=1) if data.ndim > 1 else data

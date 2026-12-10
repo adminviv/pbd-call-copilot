@@ -106,6 +106,31 @@ class Api:
     def star_recording(self, call_id: str, ask: str):
         return recordings.toggle_star(call_id, ask)
 
+    # -- Sound settings: pick the microphone (e.g. a Jabra headset) and speakers ----
+    def list_devices(self) -> dict:
+        try:
+            import audio
+            return {"ok": True, **audio.list_devices(), "mac": IS_MAC}
+        except Exception as e:
+            log.exception("listing sound devices failed")
+            return {"ok": False, "message": f"Couldn't list sound devices ({type(e).__name__})."}
+
+    def set_devices(self, mic: str, speaker: str) -> dict:
+        import audio
+        picked = audio.choose(mic, speaker)
+        log.info("sound settings saved: mic=%s speaker=%s", bool(picked["mic"]), bool(picked["speaker"]))
+        return picked
+
+    def test_mic(self, mic: str) -> dict:
+        if self._app.session and self._app.session.running:
+            return {"ok": False, "message": "Switch the Copilot off first; the test uses the microphone."}
+        try:
+            import audio
+            return {"ok": True, **audio.test_level(mic)}
+        except Exception as e:
+            log.exception("microphone test failed")
+            return {"ok": False, "message": f"Couldn't use that microphone ({type(e).__name__})."}
+
     def get_checklist(self) -> dict:
         """Which best-practice items Andrew has ticked (saved on this computer)."""
         try:

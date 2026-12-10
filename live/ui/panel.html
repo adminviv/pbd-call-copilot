@@ -55,6 +55,10 @@ button:focus-visible,a:focus-visible,input:focus-visible,summary:focus-visible{o
 .check b{display:block}
 .check span span{color:var(--muted);font-size:14px}
 .check.done b{color:var(--muted);text-decoration:line-through}
+.field{display:flex;flex-direction:column;gap:6px;margin:14px 0 0;font-size:14px;color:var(--body)}
+.field b{color:var(--text);font-size:15px}
+.field select{height:44px;padding:0 10px;border:1px solid var(--line2);background:#fff;font:15px Roboto,sans-serif;color:var(--text)}
+.meter{height:10px;background:#E3E9F3;overflow:hidden;margin-top:8px} .meter i{display:block;height:100%;width:0;background:linear-gradient(90deg,#1BB1BB,#143575);transition:width .3s}
 .tips{margin-top:12px;font-size:14px;color:var(--body)} .tips summary{cursor:pointer;color:var(--teal);padding:6px 0}
 .tips ul{margin:6px 0 0;padding-left:20px;display:flex;flex-direction:column;gap:4px}
 .sheet .row2{display:flex;justify-content:space-between;align-items:center;margin-top:16px}
@@ -214,7 +218,7 @@ details.tx div{padding:0 18px 14px;font-size:14px;line-height:1.6;color:var(--bo
       </div>
     </div>
   </div>
-  <footer><span data-ver>v1</span><button class="linkbtn" type="button" id="checkbtn">Call checklist</button><button class="linkbtn" type="button" id="reportbtn">Report a problem</button><span data-share>Hidden from screen share</span></footer>
+  <footer><span data-ver>v1</span><button class="linkbtn" type="button" id="soundbtn">Sound settings</button><button class="linkbtn" type="button" id="checkbtn">Call checklist</button><button class="linkbtn" type="button" id="reportbtn">Report a problem</button><span data-share>Hidden from screen share</span></footer>
 </section>
 
 <!-- 2 · Listening -->
@@ -290,6 +294,17 @@ details.tx div{padding:0 18px 14px;font-size:14px;line-height:1.6;color:var(--bo
     <h2 class="h" id="up-title">A new version is ready</h2>
     <p class="lead" id="up-text" style="margin-bottom:0">It takes a few minutes and replaces this one. Your recordings and sign-in stay.</p>
     <div class="row2"><button class="linkbtn" type="button" id="up-later" style="font-size:15px">Later</button><button class="primary" type="button" id="up-now" style="height:44px;font-size:15px">Update now</button></div>
+  </div>
+</div>
+
+<div class="modal" id="sound" hidden role="dialog" aria-modal="true" aria-labelledby="snd-title">
+  <div class="sheet" style="max-width:480px">
+    <h2 class="h" id="snd-title">Sound settings</h2>
+    <p class="lead">Pick the microphone you talk into, for example your headset.</p>
+    <label class="field"><b>Microphone</b><select id="snd-mic"></select></label>
+    <div class="field"><div style="display:flex;align-items:center;gap:12px"><button class="ghost" type="button" id="snd-test" style="height:40px;white-space:nowrap">Test microphone</button><span id="snd-result"></span></div><div class="meter"><i id="snd-meter"></i></div></div>
+    <label class="field" id="snd-spk-row"><b>Speakers or headset</b><select id="snd-spk"></select><span>Automatic follows whichever device is playing the call.</span></label>
+    <div class="row2"><button class="linkbtn" type="button" id="snd-cancel" style="font-size:15px">Cancel</button><button class="primary" type="button" id="snd-save" style="height:44px;font-size:15px">Save</button></div>
   </div>
 </div>
 
@@ -491,9 +506,9 @@ $("up-later").onclick = () => $("updatepop").hidden = true;
 // -- call checklist (best practices) ------------------------------------------
 const SOUND = isMac ? "System Settings → Sound" : "Windows Settings → System → Sound";
 const SETUP_ITEMS = [
-  ["mic", "Your microphone is the default", `${SOUND} → Input: pick the mic you talk into, same as in Zoom/Teams.`],
-  ["speakers", "Your speakers or headset are the default", `${SOUND} → Output: pick where you hear the call, same as in Zoom/Teams.`],
-  ["updates", "Install updates when Home shows Update", ""]];
+  ["mic", "Pick your microphone", "Sound settings: choose the one you talk into (e.g. your headset) and test it.", "sound"],
+  ["speakers", "Pick your speakers or headset", "Sound settings: Automatic works for most; pick one if the Copilot misses the other side.", "sound"],
+  ["updates", "Install updates when asked", "", ""]];
 const TIPS = ["Add one line to the calendar invite on what the call is for.",
   "Switch on once the real conversation starts.",
   "Keep the laptop plugged in.",
@@ -503,19 +518,53 @@ const TIPS = ["Add one line to the calendar invite on what the call is for.",
 const SETUP = SETUP_ITEMS.map(i => i[0]);
 let ticks = {};
 function renderChecklist(){
-  $("cl-items").innerHTML = SETUP_ITEMS.map(([id, title, help]) =>
-    `<label class="check ${ticks[id] ? "done" : ""}"><input type="checkbox" data-check="${id}" ${ticks[id] ? "checked" : ""}><span><b>${esc(title)}</b>${help ? `<span>${esc(help)}</span>` : ""}</span></label>`).join("") +
+  $("cl-items").innerHTML = SETUP_ITEMS.map(([id, title, help, open]) =>
+    `<label class="check ${ticks[id] ? "done" : ""}"><input type="checkbox" data-check="${id}" ${ticks[id] ? "checked" : ""}><span><b>${esc(title)}</b>${help ? `<span>${esc(help)}</span>` : ""}${open === "sound" ? ` <button class="linkbtn" type="button" data-open-sound>Open Sound settings</button>` : ""}</span></label>`).join("") +
     `<details class="tips"><summary>More tips</summary><ul>${TIPS.map(t => `<li>${esc(t)}</li>`).join("")}</ul></details>`;
   const done = SETUP.filter(id => ticks[id]).length;
   $("cl-count").textContent = `${done} of ${SETUP.length} done`;
   $("checkbtn").textContent = done >= SETUP.length ? "Call checklist ✓" : `Call checklist (${done} of ${SETUP.length})`;
+  all("[data-open-sound]").forEach(b => b.onclick = (e) => { e.preventDefault(); openSound(); });
   all("[data-check]").forEach(b => b.onchange = async () => { ticks = (api() && await api().set_check(b.dataset.check, b.checked)) || Object.assign(ticks, {[b.dataset.check]: b.checked}); renderChecklist(); });
 }
+// -- Sound settings: microphone (e.g. a Jabra headset) and speakers ------------
+async function openSound(){
+  $("checklist").hidden = true;
+  const d = api() ? await api().list_devices() : {ok: false, message: "Not available here"};
+  if (!d.ok){ notice(d.message, "bad"); return; }
+  const opt = (list, chosen, auto) => `<option value="">${esc(auto)}</option>` + list.map(x =>
+    `<option value="${esc(x.id)}" ${x.id === chosen ? "selected" : ""}>${esc(x.name)}${x.default ? " (computer default)" : ""}</option>`).join("");
+  const defMic = (d.microphones.find(m => m.default) || {}).name;
+  $("snd-mic").innerHTML = opt(d.microphones, d.chosen.mic, `Computer default${defMic ? " (" + defMic + ")" : ""}`);
+  $("snd-spk").innerHTML = opt(d.speakers, d.chosen.speaker, "Automatic (follow the call)");
+  $("snd-spk-row").hidden = !!d.mac;   // a Mac records all call audio itself
+  $("snd-result").textContent = ""; $("snd-meter").style.width = "0";
+  $("sound").hidden = false; $("snd-mic").focus();
+}
+$("snd-test").onclick = async () => {
+  if (on){ $("snd-result").textContent = "Switch the Copilot off first."; return; }
+  $("snd-test").disabled = true; $("snd-result").textContent = "Say something now…"; $("snd-meter").style.width = "0";
+  const r = await api().test_mic($("snd-mic").value);
+  $("snd-test").disabled = false;
+  if (!r.ok){ $("snd-result").textContent = r.message; return; }
+  $("snd-meter").style.width = Math.round(r.level * 100) + "%";
+  $("snd-result").textContent = r.heard ? `Heard you on ${r.name} ✓` : `Nothing heard on ${r.name}. Try another microphone.`;
+};
+$("snd-save").onclick = async () => {
+  await api().set_devices($("snd-mic").value, $("snd-spk").value);
+  ticks = (await api().set_check("mic", true)) || ticks;
+  if (!$("snd-spk-row").hidden) ticks = (await api().set_check("speakers", true)) || ticks;
+  renderChecklist(); $("sound").hidden = true;
+  notice("Sound settings saved. They're used the next time you switch the Copilot on.", "good");
+};
+$("snd-cancel").onclick = () => $("sound").hidden = true;
+$("soundbtn").onclick = openSound;
+
 function openChecklist(){ renderChecklist(); $("checklist").hidden = false; $("cl-close").focus(); }
 $("checkbtn").onclick = openChecklist;
 $("cl-close").onclick = () => $("checklist").hidden = true;
 $("checklist").onclick = (e) => { if (e.target.id === "checklist") $("checklist").hidden = true; };
-document.addEventListener("keydown", (e) => { if (e.key === "Escape") { $("checklist").hidden = true; $("updatepop").hidden = true; } });
+document.addEventListener("keydown", (e) => { if (e.key === "Escape") { $("checklist").hidden = true; $("updatepop").hidden = true; $("sound").hidden = true; } });
 async function loadChecklist(){
   ticks = (api() && api().get_checklist && await api().get_checklist()) || {};
   renderChecklist();
@@ -587,7 +636,7 @@ window.onCopilotEvent = (e) => {
   } else if (e.type === "error" || e.type === "warning"){
     notice(e.message, e.type === "error" ? "bad" : "");
     if (/microphone|other side of the call|hearing anything/i.test(e.message || ""))
-      all("[data-notice]").forEach(n => { const b = document.createElement("button"); b.className = "linkbtn"; b.textContent = " Open the call checklist"; b.onclick = openChecklist; n.appendChild(b); });
+      all("[data-notice]").forEach(n => { const b = document.createElement("button"); b.className = "linkbtn"; b.textContent = " Open Sound settings"; b.onclick = openSound; n.appendChild(b); });
   } else if (e.type === "ok"){
     notice("");
   } else if (e.type === "version"){

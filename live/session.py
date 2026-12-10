@@ -24,6 +24,7 @@ import knowledge  # noqa: E402
 import recordings  # noqa: E402
 from diagnostics import CallDiagnostics  # noqa: E402
 import numpy as np  # noqa: E402
+import audio  # noqa: E402
 from audio import ActiveDevicePicker, FileSource, MacMicSource, MacSystemSource, WindowsSource  # noqa: E402
 from transcriber import LiveTranscriber  # noqa: E402
 
@@ -44,6 +45,7 @@ class CallSession:
                  app_version: str = ""):
         self._ui = events
         self.diag = CallDiagnostics(app_version)
+        self.devices = audio.chosen() if not test_wav else {"mic": "", "speaker": ""}
         self.meeting = meeting   # calendar details of the confirmed meeting (title, people, agenda)
         self.meeting_info = meeting_info or {}
         self.cards_shown: List[Dict] = []   # everything kept for Recordings
@@ -121,13 +123,15 @@ class CallSession:
                     self.sources = [FileSource("Them", self.audio_q, self.started, self.test_wav)]
                 elif sys.platform == "darwin":
                     self.sources = [
-                        MacMicSource("Andrew", self.audio_q, self.started),
+                        MacMicSource("Andrew", self.audio_q, self.started, self.devices["mic"]),
                         MacSystemSource("Them", self.audio_q, self.started),
                     ]
                 else:
                     self.sources = [
-                        WindowsSource("Andrew", self.audio_q, self.started, loopback=False),
-                        WindowsSource("Them", self.audio_q, self.started, loopback=True),
+                        WindowsSource("Andrew", self.audio_q, self.started, loopback=False,
+                                      device_id=self.devices["mic"]),
+                        WindowsSource("Them", self.audio_q, self.started, loopback=True,
+                                      device_id=self.devices["speaker"]),
                     ]
                 for s in self.sources:
                     s.start()
@@ -189,7 +193,12 @@ class CallSession:
             return
         try:
             import soundcard as sc
-            self.diag.event("devices", microphone=str(sc.default_microphone().name),
+            mic, fell_back = audio.find_microphone(self.devices["mic"])
+            if fell_back:
+                self.events({"type": "warning", "message": "The microphone chosen in Sound settings isn't connected, "
+                             f"so the Copilot is using {mic.name}. Plug it in, or pick another in Sound settings."})
+            self.diag.event("devices", using_microphone=str(mic.name), chosen=self.devices,
+                            microphone=str(sc.default_microphone().name),
                             microphones=[str(m.name) for m in sc.all_microphones()][:8],
                             speakers=[str(x.name) for x in sc.all_speakers()][:8])
         except Exception as e:

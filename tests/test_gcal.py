@@ -63,5 +63,40 @@ results += [
     check("meeting context names title and people", "Lab call" in gcal.meeting_context(m) and "researcher" in gcal.meeting_context(m), True),
 ]
 
+# Repeating meetings: every occurrence shares one iCalUID (the Dec 7 standup bug)
+def occurrence(day, hour, uid="standup-series"):
+    return event(iCalUID=uid, id=f"{uid}_{day}", summary="Andrew <> Genevieve standup",
+                 start={"dateTime": f"2026-12-{day:02d}T{hour:02d}:00:00Z"},
+                 end={"dateTime": f"2026-12-{day:02d}T{hour:02d}:30:00Z"},
+                 originalStartTime={"dateTime": f"2026-12-{day:02d}T17:00:00Z"})
+
+
+class FakeNet:
+    HTTPError = Exception
+    def __init__(self, cals): self.cals = cals
+    def get(self, url, **kw):
+        if url.endswith("/calendarList"):
+            return {"items": [{"id": c, "summary": c} for c in self.cals]}
+        return {"items": self.cals[[c for c in self.cals if c.replace("@", "%40") in url][0]]}
+
+
+series = [occurrence(3, 17), occurrence(4, 17), occurrence(7, 18)]   # Dec 7 moved from 12 to 1 PM ET
+gcal._access_token = lambda: "token"
+gcal._net = lambda: FakeNet({CAL: series, "shared@example.org": [occurrence(7, 18)]})
+found = gcal.fetch_events(dt.datetime(2026, 12, 7, 18, 5, tzinfo=dt.timezone.utc))
+results += [
+    check("every occurrence of a repeating meeting is kept", len(found), 3),
+    check("the moved Dec 7 standup is the active meeting at 1:05 PM ET",
+          (gcal.active_meeting(found, dt.datetime(2026, 12, 7, 18, 5, tzinfo=dt.timezone.utc)) or {}).get("start"),
+          "2026-12-07T18:00:00Z"),
+]
+earlier = gcal.summarize(event(summary="Zollie call", start={"dateTime": "2026-12-07T17:15:00Z"},
+                               end={"dateTime": "2026-12-07T17:55:00Z"}), CAL, "Owner")
+now_on = gcal.summarize(occurrence(7, 18), CAL, "Owner")
+results += [
+    check("a meeting under way beats one that just ended (still in its 15-min grace)",
+          gcal.active_meeting([earlier, now_on], dt.datetime(2026, 12, 7, 18, 5, tzinfo=dt.timezone.utc)) is now_on, True),
+]
+
 print(f"\n{sum(results)}/{len(results)} checks passed")
 sys.exit(0 if all(results) else 1)

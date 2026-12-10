@@ -211,7 +211,11 @@ def fetch_events(now: Optional[dt.datetime] = None) -> List[Dict]:
             if "dateTime" not in ev.get("start", {}):
                 continue   # all-day items aren't calls
             item = summarize(ev, cal["id"], cal.get("summary", ""))
-            key = ev.get("iCalUID") or ev["id"]
+            # One entry per meeting even if it's on several calendars - but every occurrence of a
+            # repeating meeting shares one iCalUID, so the occurrence's own start is part of the key.
+            # (Keying on iCalUID alone kept only the oldest standup in the window: Dec 7 bug.)
+            when = (ev.get("originalStartTime") or ev.get("start") or {}).get("dateTime", "")
+            key = f'{ev.get("iCalUID") or ev["id"]}|{when}'
             if key not in merged or (item["confirmed"] and not merged[key]["confirmed"]):
                 merged[key] = item
     return sorted(merged.values(), key=lambda m: m["start"])
@@ -269,7 +273,10 @@ def active_meeting(meetings: List[Dict], now: Optional[dt.datetime] = None) -> O
     open_now = [m for m in meetings if m["confirmed"]
                 and _t(m["start"]) - dt.timedelta(minutes=EARLY_MIN) <= now
                 <= _t(m["end"]) + dt.timedelta(minutes=LATE_MIN)]
-    return min(open_now, key=lambda m: abs((_t(m["start"]) - now).total_seconds()), default=None)
+    # A meeting that is actually under way beats one that just ended (still in its grace period)
+    # or is about to start; then the one starting closest to now.
+    return min(open_now, key=lambda m: (not (_t(m["start"]) <= now <= _t(m["end"])),
+                                        abs((_t(m["start"]) - now).total_seconds())), default=None)
 
 
 def meeting_context(m: Optional[Dict]) -> str:
