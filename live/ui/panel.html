@@ -135,6 +135,7 @@ footer{display:flex;justify-content:space-between;align-items:center;gap:12px;pa
 .empty b{display:block;color:var(--text);font-size:20px;margin-bottom:6px;font-family:"Atkinson Hyperlegible Next",sans-serif}
 #transcript{display:none;font-size:14px;line-height:1.55;color:var(--body);padding:4px 18px}
 #transcript div{padding:6px 0;border-bottom:1px solid var(--line)} #transcript span{color:var(--muted);font-size:11px;letter-spacing:.06em;text-transform:uppercase;margin-right:6px}
+#txbtn.newsugg{color:#fff;background:#04849E;padding:4px 10px;font-weight:600}
 .showtx #transcript{display:block} .showtx #cards,.showtx #plainbox{display:none}
 .heard{padding:12px 24px 14px;border-top:1px solid var(--line);background:rgba(255,255,255,.7)}
 .heard div{font-size:15px;color:var(--body);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-height:21px}
@@ -356,7 +357,7 @@ setInterval(() => {
   const s = Math.floor((Date.now() - startedAt) / 1000);
   $("livelabel").textContent = `LISTENING · ${Math.floor(s/60)}:${String(s%60).padStart(2,"0")}`;
 }, 1000);
-$("txbtn").onclick = () => { const v = $("v-live"); v.classList.toggle("showtx"); $("txbtn").textContent = v.classList.contains("showtx") ? "Show suggestions" : "Show transcript"; };
+$("txbtn").onclick = () => { const v = $("v-live"); v.classList.toggle("showtx"); $("txbtn").classList.remove("newsugg"); $("txbtn").textContent = v.classList.contains("showtx") ? "Show suggestions" : "Show transcript"; };
 
 // -- live cards ---------------------------------------------------------------
 function paperLink(p){
@@ -633,6 +634,9 @@ window.onCopilotEvent = (e) => {
     const incoming = (e.cards || []).map(c => Object.assign({at: e.at}, c));
     if (incoming.length) cards = incoming.concat(cards).slice(0, 2);   // Andrew: 2 at a time
     render();
+    if (incoming.length && $("v-live").classList.contains("showtx")){   // reading the transcript: say new questions are waiting
+      $("txbtn").textContent = "● New questions: show"; $("txbtn").classList.add("newsugg");
+    }
   } else if (e.type === "error" || e.type === "warning"){
     notice(e.message, e.type === "error" ? "bad" : "");
     if (/microphone|other side of the call|hearing anything/i.test(e.message || ""))
