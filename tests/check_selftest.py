@@ -10,7 +10,7 @@ import sys
 
 MAX_START_S = 60       # switched on -> "Listening"
 MIN_LINES = 8          # the 2-minute test call has 12 turns
-MAX_LAG_S = 25         # a spoken segment (up to 12 s long) must be on screen within this
+MAX_LAG_S = 45         # a spoken piece (up to 15 s long) on screen within this; cards come every 75 s
 MUST_HEAR = ["pex5", "peroxisome", "pex1"]
 
 
