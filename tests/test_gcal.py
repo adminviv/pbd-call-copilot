@@ -98,5 +98,13 @@ results += [
           gcal.active_meeting([earlier, now_on], dt.datetime(2026, 12, 7, 18, 5, tzinfo=dt.timezone.utc)) is now_on, True),
 ]
 
+# Dec 12: a calendar refresh that half-fails must not make the running meeting disappear
+msa = {"id": "msa", "start": "2026-12-12T16:00:00Z", "end": "2026-12-12T17:00:00Z", "confirmed": True}
+other = {"id": "x", "start": "2026-12-12T19:00:00Z", "end": "2026-12-12T19:30:00Z", "confirmed": True}
+results += [
+    check("partial refresh keeps the meeting it couldn't re-read", [m["id"] for m in gcal.keep_known([other], [msa, other])], ["msa", "x"]),
+    check("partial refresh has no duplicates", len(gcal.keep_known([msa, other], [msa, other])), 2),
+]
+
 print(f"\n{sum(results)}/{len(results)} checks passed")
 sys.exit(0 if all(results) else 1)

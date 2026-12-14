@@ -26,14 +26,15 @@ from diagnostics import CallDiagnostics  # noqa: E402
 import numpy as np  # noqa: E402
 import audio  # noqa: E402
 from audio import ActiveDevicePicker, FileSource, MacMicSource, MacSystemSource, WindowsSource  # noqa: E402
-from transcriber import LiveTranscriber  # noqa: E402
+from transcriber import MAX_BACKLOG_S, LiveTranscriber  # noqa: E402
 
 SUGGEST_EVERY_S = 75      # how often a new stretch of conversation is analysed
 MIN_NEW_WORDS = 60        # skip if little was said since last time
 MIN_THEM_WORDS = 60       # no cards until the other side has actually said something (not just hellos)
 MAX_CARDS = 2             # Andrew: "2 sounds good"
-MAX_LAG_S = 20            # if speech-to-text falls this far behind, skip ahead to the present
-SLOW_LAG_S = 5            # this far behind: switch to the faster speech model (once)
+MAX_LAG_S = 20            # capture loop itself this far behind (rare now): skip ahead to the present
+SLOW_BACKLOG_S = 60       # this much speech waiting to be transcribed: switch to the faster model (once).
+                          # Cards come every 75 s, so a lag under a minute costs nothing (Andrew, Dec 13)
 SILENT_WARN_S = 45        # warn if one side of the call has been silent this long
 HEARD_RMS = 0.006         # same threshold the transcriber uses for "someone is speaking"
 TRANSCRIPTS = Path.home() / "Documents" / "PBD Call Copilot" / "transcripts"
@@ -81,6 +82,8 @@ class CallSession:
     def stop(self) -> None:
         with self.lock:
             self.running = False
+            if getattr(self, "tr", None):
+                self.tr.stop()
             for s in self.sources:
                 s.stop()
             self.sources = []
@@ -89,6 +92,11 @@ class CallSession:
         except Exception as e:   # a full disk must never stop the switch from turning off
             self.events({"type": "warning", "message": f"Couldn't save this call: {type(e).__name__}"})
         self.events({"type": "status", "state": "off"})
+
+    def quiet_for(self) -> float:
+        """Seconds since anyone (either side) was last heard."""
+        heard = getattr(self, "last_heard", None)
+        return time.time() - max(heard.values()) if heard else 0.0
 
     def star(self, ask: str) -> None:
         if ask in self.starred:
@@ -115,6 +123,8 @@ class CallSession:
                 self.stop()
                 return
             tr = LiveTranscriber(self._on_line, diag=self.diag)
+            self.tr = tr
+            tr.start()
             with self.lock:
                 # Switched off while the speech model was loading: never start the microphone.
                 if not self.running:
@@ -150,8 +160,9 @@ class CallSession:
                     chunk = self.audio_q.get(timeout=0.5)
                     lag = time.time() - self.started - chunk.t
                     self.diag.lag(lag)
-                    if lag > SLOW_LAG_S and tr.use_faster_model():
-                        self.diag.event("slow", lag_s=round(lag, 1), action="switched to the faster model")
+                    behind = tr.backlog_s
+                    if behind > SLOW_BACKLOG_S and tr.use_faster_model():
+                        self.diag.event("slow", lag_s=round(behind, 1), action="switched to the faster model")
                         self.events({"type": "status", "state": "listening", "model": tr.model_name})
                         self.events({"type": "warning", "message": "Transcription was falling behind, so the "
                                      "Copilot switched to its lighter speech model to stay live."})
@@ -174,9 +185,17 @@ class CallSession:
                         self.last_heard[chunk.speaker] = time.time()
                     warned = self._check_hearing(warned)
                     tr.feed(chunk)
+                    if tr.backlog_s > MAX_BACKLOG_S and not self.test_wav:
+                        dropped = tr.drop_oldest()
+                        if dropped:
+                            self.diag.skip(tr.backlog_s, dropped)
+                            self.events({"type": "warning", "message":
+                                         f"This computer is transcribing slowly, so {round(dropped)} s of older audio "
+                                         "was skipped to catch up."})
                 except queue.Empty:
                     if self.test_wav and not any(s.is_alive() for s in self.sources):
                         tr.flush_all()
+                        tr.wait_idle()
                         if not self.offline:
                             self._suggest_now(force=True)
                         self.stop()

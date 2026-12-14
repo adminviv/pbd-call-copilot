@@ -1,6 +1,8 @@
 """Live speech-to-text on the user's own computer (free, nothing leaves the PC).
 
-Each speaker's audio is buffered until a pause (or 8 s of speech), then transcribed.
+Each speaker's audio is buffered until a pause (or 15 s of speech), then transcribed on a
+background worker, so capture never stops while the model is busy (Andrew, Dec 13:
+the old in-line design captured about half of what was said).
 
 Main model: NVIDIA Parakeet (via sherpa-onnx). On 19 minutes of test calls it got
 ~90% of words right vs ~54% for Whisper base, and ran faster (8x real time on a
@@ -14,7 +16,9 @@ from __future__ import annotations
 
 import logging
 import os
+import queue
 import sys
+import threading
 import time
 from pathlib import Path
 from typing import Callable, Dict, List
@@ -26,7 +30,8 @@ from audio import RATE, Chunk
 
 log = logging.getLogger("copilot")
 
-MAX_SEGMENT_S = 8.0     # shorter pieces = text on screen sooner (was 12 s)
+MAX_SEGMENT_S = 15.0    # longer pieces give the model more context; cards come every 75 s anyway
+MAX_BACKLOG_S = 180.0   # only if the computer is this far behind is the oldest waiting audio dropped
 SILENCE_RMS = 0.006      # below this a block counts as silence
 SILENCE_TO_FLUSH_S = 0.8
 THREADS = 4
@@ -57,6 +62,10 @@ class LiveTranscriber:
         self.start_t: Dict[str, float] = {}
         self.silence: Dict[str, float] = {}
         self._run = None
+        self.work: "queue.Queue" = queue.Queue()
+        self.backlog_s = 0.0          # seconds of speech waiting to be transcribed
+        self.backlog_lock = threading.Lock()
+        self.stopped = False
         if pick_model() == "parakeet":
             try:
                 self._load_parakeet()
@@ -99,9 +108,9 @@ class LiveTranscriber:
                 audio, language="en", initial_prompt=self.prompt, beam_size=1,
                 vad_filter=True, condition_on_previous_text=False,
                 # Never let one piece stall the call: no retry passes, and a hard cap on
-                # output length (8 s of speech is ~40 tokens). Without this, a piece the
+                # output length (15 s of speech is ~75 tokens). Without this, a piece the
                 # model loops on took 37 s instead of under 1 s.
-                temperature=0.0, max_new_tokens=96, without_timestamps=True,
+                temperature=0.0, max_new_tokens=192, without_timestamps=True,
             )
             return " ".join(s.text.strip() for s in segments)
         self._run = run
@@ -142,12 +151,60 @@ class LiveTranscriber:
                 self._flush(spk)
 
     def _flush(self, spk: str) -> None:
+        """Hand a finished piece to the worker; never transcribe in the capture loop."""
         audio = np.concatenate(self.buffers[spk]).astype(np.float32)
         self.buffers[spk] = []
         self.silence[spk] = 0.0
-        t0 = time.time()
-        text = corrections.fix(self._run(audio).strip())
-        if self.diag:
-            self.diag.segment(spk, len(audio) / RATE, time.time() - t0, not text)
-        if text:
-            self.on_line({"speaker": spk, "t": self.start_t.get(spk, 0.0), "text": text})
+        with self.backlog_lock:
+            self.backlog_s += len(audio) / RATE
+        self.work.put((spk, self.start_t.get(spk, 0.0), audio))
+
+    def start(self) -> None:
+        threading.Thread(target=self._worker, daemon=True).start()
+
+    def stop(self) -> None:
+        self.stopped = True
+        self.work.put(None)
+
+    def drop_oldest(self) -> float:
+        """Far behind: drop the oldest waiting pieces until the backlog is under the limit.
+        Returns seconds dropped."""
+        dropped = 0.0
+        while self.backlog_s > MAX_BACKLOG_S / 2:
+            try:
+                item = self.work.get_nowait()
+            except queue.Empty:
+                break
+            if item is None:
+                self.work.put(None)
+                break
+            secs = len(item[2]) / RATE
+            with self.backlog_lock:
+                self.backlog_s -= secs
+            dropped += secs
+        return dropped
+
+    def wait_idle(self, timeout: float = 600) -> None:
+        """Test runs: wait until everything queued has been transcribed."""
+        end = time.time() + timeout
+        while (self.backlog_s > 0.01 or not self.work.empty()) and time.time() < end:
+            time.sleep(0.1)
+
+    def _worker(self) -> None:
+        while True:
+            item = self.work.get()
+            if item is None or self.stopped:
+                return
+            spk, t, audio = item
+            t0 = time.time()
+            try:
+                text = corrections.fix(self._run(audio).strip())
+            except Exception:
+                log.exception("transcribing a piece failed")
+                text = ""
+            with self.backlog_lock:
+                self.backlog_s = max(0.0, self.backlog_s - len(audio) / RATE)
+            if self.diag:
+                self.diag.segment(spk, len(audio) / RATE, time.time() - t0, not text)
+            if text and not self.stopped:
+                self.on_line({"speaker": spk, "t": t, "text": text})

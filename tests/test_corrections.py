@@ -13,8 +13,11 @@ CASES = [
     ("she had paroxysmal seizures", "she had paroxysmal seizures"),   # a real medical word: leave it
     ("we loaded it into Proxy OS", "we loaded it into PeroxiOS"),
     ("pex 10 and Pex5", "PEX10 and PEX5"),
-    ("PECs one", "PEX1"),
-    ("To PEX-5 binds cargo, then PEC. 5 gets stuck", "To PEX5 binds cargo, then PEX5 gets stuck"),
+    ("To PEX-5 binds cargo, then pecs 5 gets stuck", "To PEX5 binds cargo, then PEX5 gets stuck"),
+    # Andrew, Dec 13: never invent a gene nobody said
+    ("the pecs one, the pecs six", "the pecs one, the pecs six"),
+    ("or pex9 able to keep this expertise", "or pex9 able to keep this expertise"),
+    ("PEC. 5 gets stuck", "PEC. 5 gets stuck"),
     ("how peroxysms import", "how peroxisomes import"),
     ("plasmallogen levels drop", "plasmalogen levels drop"),
     ("Which isn't AAA at pace", "Which isn't AAA ATPase"),

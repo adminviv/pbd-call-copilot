@@ -79,6 +79,7 @@ from session import CallSession  # noqa: E402
 
 CHECKLIST = Path.home() / ".pbd-copilot" / "checklist.json"   # ticks in the in-app "Call checklist"
 APP_VERSION = "dev"   # the release build writes the real number here
+OVERRUN_QUIET_S = 300  # after the meeting's time, switch off only once nobody has spoken for 5 min
 IS_WINDOWS = sys.platform.startswith("win")
 IS_MAC = sys.platform == "darwin"
 
@@ -271,20 +272,33 @@ class CopilotApp:
 
     def refresh_meetings(self) -> None:
         """Reload the calendar and tell the panel; switch off if the meeting has ended."""
+        failed = False
         try:
             email = gcal.signed_in_email()
             items = gcal.fetch_events() if email else []
             error = ""
+        except gcal.IncompleteCalendar as e:
+            log.warning("some calendars could not be read; keeping meetings already known")
+            with self.meetings_lock:
+                items = gcal.keep_known(e.items, self.meetings)
+            email, error, failed = gcal.signed_in_email(), "", True
         except Exception as e:
+            # Keep the meetings already known: a failed refresh (network, the 1-hour token renewal)
+            # must never look like "no meeting now" and switch Andrew off mid-call (Dec 12).
             log.exception("loading the calendar failed")
-            email, items, error = None, [], f"Couldn't load your calendar: {type(e).__name__}"
+            with self.meetings_lock:
+                items = list(self.meetings)
+            email, error, failed = None, f"Couldn't refresh your calendar: {type(e).__name__}", True
         with self.meetings_lock:
             self.meetings = items
         active = self.current_meeting()
         self.emit({"type": "meetings", "configured": bool(gcal.client_config()), "account": email or "",
                    "items": items, "active": active["id"] if active else "", "error": error})
-        if not self.test_wav and self.session and self.session.running and not active:
-            self.toggle()   # the confirmed meeting's window closed: stop listening
+        if (not self.test_wav and not failed and self.session and self.session.running and not active
+                and self.session.quiet_for() > OVERRUN_QUIET_S):
+            # The meeting's time is over AND nobody has spoken for a while. Calls that run past
+            # their calendar slot keep going (Andrew's 90-min call booked for 60 min, Dec 12).
+            self.toggle()
             self.emit({"type": "warning", "message": "The meeting has ended, so the Copilot switched off."})
 
     # -- updates: "Update available" on Home, one click to install -----------

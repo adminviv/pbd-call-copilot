@@ -186,6 +186,19 @@ def signed_in_email() -> Optional[str]:
 
 
 # -- meetings ------------------------------------------------------------------
+class IncompleteCalendar(Exception):
+    """Some calendars couldn't be read this time; .items has what could."""
+    def __init__(self, items: List[Dict]):
+        super().__init__("some calendars could not be read")
+        self.items = items
+
+
+def keep_known(fresh: List[Dict], previous: List[Dict]) -> List[Dict]:
+    """After a partial refresh: what was read, plus earlier meetings it doesn't include."""
+    seen = {(m["id"], m["start"]) for m in fresh}
+    return sorted(fresh + [m for m in previous if (m["id"], m["start"]) not in seen], key=lambda m: m["start"])
+
+
 def fetch_events(now: Optional[dt.datetime] = None) -> List[Dict]:
     """Timed events from every visible calendar, 7 days back to 7 days ahead,
     one entry per meeting even when it sits on several calendars."""
@@ -199,13 +212,17 @@ def fetch_events(now: Optional[dt.datetime] = None) -> List[Dict]:
     hi = (now + dt.timedelta(days=LOOK_AHEAD_DAYS)).isoformat()
     cals = net.get(f"{API}/users/me/calendarList", params={"minAccessRole": "reader"}, token=token)
     merged: Dict[str, Dict] = {}
+    incomplete = False
     for cal in cals.get("items", []):
         if cal.get("hidden") or cal.get("selected") is False:
             continue
         try:
             r = net.get(f"{API}/calendars/{urllib.parse.quote(cal['id'], safe='')}/events", token=token, params={
                 "timeMin": lo, "timeMax": hi, "singleEvents": "true", "orderBy": "startTime", "maxResults": 250})
-        except net.HTTPError:
+        except Exception:
+            # One calendar failing (network blip, token refresh at the 1-hour mark) must not make
+            # its meetings vanish: that switched Andrew off mid-call on Dec 12. Say it's incomplete.
+            incomplete = True
             continue
         for ev in r.get("items", []):
             if "dateTime" not in ev.get("start", {}):
@@ -218,6 +235,8 @@ def fetch_events(now: Optional[dt.datetime] = None) -> List[Dict]:
             key = f'{ev.get("iCalUID") or ev["id"]}|{when}'
             if key not in merged or (item["confirmed"] and not merged[key]["confirmed"]):
                 merged[key] = item
+    if incomplete:
+        raise IncompleteCalendar(sorted(merged.values(), key=lambda m: m["start"]))
     return sorted(merged.values(), key=lambda m: m["start"])
 
 

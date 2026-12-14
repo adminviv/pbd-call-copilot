@@ -15,16 +15,17 @@ import sys
 from pathlib import Path
 from typing import List, Tuple
 
+PEX_GENES = {"1", "2", "3", "5", "6", "7", "10", "11", "12", "13", "14", "16", "19", "26"}
+
 RULES: List[Tuple[str, str]] = [
     (r"\b(?:paroxysm|peroxysm|paroxysome|peroxy ?some|peroxi ?some|paroxys|proxisome|peroxisom)(s?)\b", r"peroxisome\1"),
     (r"\b(?:paroxysomal|peroxy ?somal|paroxysmal(?= (?:disorders?|proteins?|import|membrane|biogenesis)))\b",
      "peroxisomal"),
     (r"\b(?:proxy|peroxy|roxy) ?os\b", "PeroxiOS"),
     (r"\b(?:pvd|pdb|bbd|p b d)\b", "PBD"),
-    (r"\b(?:pex|pecs|pecks|pec)[ .-]{0,2}(\d{1,2})\b", r"PEX\1"),
-    (r"\b(?:pex|pecs|pecks|pec) (one|two|three|five|six|seven|ten|twelve|thirteen|fourteen|sixteen|nineteen)\b",
-     lambda m: "PEX" + str(["one", "two", "three", "", "five", "six", "seven", "", "", "ten", "", "twelve",
-                            "thirteen", "fourteen", "", "sixteen", "", "", "nineteen"].index(m.group(1).lower()) + 1)),
+    # PEX genes: only "pex"/"pecs" followed by a written number, and only real PEX genes. The old,
+    # looser rule turned "the PedsIQ" into "PEX1, PEX6" and "postdoc" into "PEX9" (Andrew, Dec 13).
+    (r"\b(?:pex|pecs)[ .-]?(\d{1,2})\b", lambda m: "PEX" + m.group(1) if m.group(1) in PEX_GENES else m.group(0)),
     (r"\bzell ?weger\b", "Zellweger"),
     (r"\btriple a ?t?p ?ase|\baaa at ?pace\b", "AAA ATPase"),
     (r"\bpexo ?phagy\b", "pexophagy"),
