@@ -32,11 +32,15 @@ def make_server(on_line: Callable[[str, str, str], bool], port: int = PORT) -> T
             self.wfile.write(data)
 
         def do_POST(self):  # noqa: N802
+            try:   # always read the body first: Windows aborts the connection if we reply before it
+                n = min(int(self.headers.get("Content-Length", 0)), 20000)
+                body = self.rfile.read(n)
+            except (ValueError, OSError):
+                return self._reply(400, {"ok": False})
             if self.path != "/line" or not self.headers.get(HEADER):
                 return self._reply(403, {"ok": False})
             try:
-                n = min(int(self.headers.get("Content-Length", 0)), 20000)
-                d = json.loads(self.rfile.read(n) or b"{}")
+                d = json.loads(body or b"{}")
                 text = str(d.get("text", "")).strip()[:4000]
                 speaker = str(d.get("speaker", "")).strip()[:80]
                 source = str(d.get("source", "Otter"))[:20]

@@ -112,7 +112,7 @@ jobs:
       fail-fast: false   # always see both Mac results
       matrix:
         include:
-          - runner: macos-14          # Apple Silicon (M1 and newer); macos-15 machines kept running out (Dec 16)
+          - runner: macos-latest      # Apple Silicon (M1 and newer); macos-14 retired, macos-15 arm64 hung (Dec 16)
             arch: arm64
             zip: PBD-Call-Copilot-Mac-AppleSilicon.zip
           - runner: macos-15-intel    # Intel Macs
