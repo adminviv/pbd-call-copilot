@@ -1,0 +1,12 @@
+{
+  "manifest_version": 3,
+  "name": "PBD Call Copilot - Otter link",
+  "version": "1.0",
+  "description": "Sends the live transcript on your Otter page to PBD Call Copilot on this computer, so it can use Otter's words and speaker names.",
+  "permissions": [],
+  "host_permissions": ["http://127.0.0.1:47613/*"],
+  "background": {"service_worker": "background.js"},
+  "content_scripts": [{"matches": ["https://otter.ai/*"], "js": ["content.js"], "run_at": "document_idle"}],
+  "action": {"default_title": "PBD Call Copilot - Otter link"},
+  "icons": {"128": "icon128.png"}
+}

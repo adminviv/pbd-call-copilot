@@ -597,7 +597,8 @@ function renderRec(){
     <details class="tx"><summary>Transcript · ${esc(r.minutes)} min · saved on this computer</summary><div>${esc(txText(r))}</div></details>`;
 }
 const clock = (t) => `${Math.floor(t/60)}:${String(Math.floor(t%60)).padStart(2,"0")}`;
-const txText = (r) => (r.lines || []).map(l => `${clock(l.t)} ${l.speaker === "Andrew" ? "You" : "Them"}: ${l.text}`).join("\n");
+const who = (l) => l.speaker === "Andrew" ? "You" : (l.name || "Them");
+const txText = (r) => (r.lines || []).map(l => `${clock(l.t)} ${who(l)}: ${l.text}`).join("\n");
 async function starSaved(i){ const r = await api().star_recording(openRec.id, openRec.cards[i].ask); if (r){ openRec = r; renderRec(); } }
 $("copybtn").onclick = async () => {
   const r = openRec; if (!r) return;
@@ -626,9 +627,12 @@ window.onCopilotEvent = (e) => {
     else if (e.state === "skipped"){ notice(`Skipped ${e.seconds}s of audio to keep up`); }
     else if (e.state === "saved"){ notice("Call ended. It's saved in Recordings.", "good"); loadRecs(); }
   } else if (e.type === "line"){
-    $("heardwho").textContent = "Last heard · " + (e.speaker === "Andrew" ? "You" : "Them");
+    $("heardwho").textContent = "Last heard · " + who(e);
     $("heard").textContent = e.text;
-    const d = document.createElement("div"); d.innerHTML = `<span>${esc(e.speaker === "Andrew" ? "You" : "Them")}</span>${esc(e.text)}`; $("transcript").appendChild(d);
+    const d = document.createElement("div"); d.innerHTML = `<span>${esc(who(e))}</span>${esc(e.text)}`; $("transcript").appendChild(d);
+  } else if (e.type === "source"){
+    notice(e.source ? `Using ${e.source}'s live transcript (with speaker names).` :
+           "Otter's transcript stopped, so the Copilot is transcribing on this computer again.", e.source ? "good" : "");
   } else if (e.type === "suggestions"){
     if (e.in_plain_words || e.topic) $("plainbox").innerHTML = `<section class="tint plain"><span class="eyebrow">${e.in_plain_words ? "In plain words" : "Now discussing"} · ${esc(e.at)}</span><h2 class="h">${esc(e.topic || "")}</h2>${e.in_plain_words ? `<p>${esc(e.in_plain_words)}</p>` : ""}</section>`;
     const incoming = (e.cards || []).map(c => Object.assign({at: e.at}, c));

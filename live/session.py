@@ -37,6 +37,7 @@ SLOW_BACKLOG_S = 60       # this much speech waiting to be transcribed: switch t
                           # Cards come every 75 s, so a lag under a minute costs nothing (Andrew, Dec 13)
 SILENT_WARN_S = 45        # warn if one side of the call has been silent this long
 HEARD_RMS = 0.006         # same threshold the transcriber uses for "someone is speaking"
+EXTERNAL_HOLD_S = 30      # Otter lines in the last 30 s: our own speech-to-text lines are not used
 TRANSCRIPTS = Path.home() / "Documents" / "PBD Call Copilot" / "transcripts"
 
 
@@ -273,9 +274,33 @@ class CallSession:
             except queue.Empty:
                 return dropped
 
+    def external_line(self, source: str, speaker: str, text: str) -> bool:
+        """A line from a transcript another app shows (Otter's live page, via the browser
+        extension). Better words and real speaker names; our own speech-to-text steps back."""
+        if not self.running:
+            return False
+        now = time.time()
+        if now - getattr(self, "external_at", 0) > EXTERNAL_HOLD_S:
+            self.diag.event("transcript_source", source=source)
+            self.events({"type": "source", "source": source})
+        self.external_at = now
+        low = speaker.lower()
+        who = "Andrew" if ("longenecker" in low or low in ("andrew", "you")) else (speaker or "Them")
+        self._on_line({"speaker": who, "name": speaker, "t": now - self.started, "text": text, "source": source})
+        return True
+
     def _on_line(self, line: Dict) -> None:
         if not self.running:   # finished transcribing after Andrew switched off: discard
             return
+        if "source" not in line:   # our own speech-to-text
+            since = time.time() - getattr(self, "external_at", 0)
+            if since <= EXTERNAL_HOLD_S:
+                return             # Otter is supplying the transcript right now
+            if getattr(self, "external_at", 0) and not getattr(self, "fallback_said", False):
+                self.fallback_said = True
+                self.events({"type": "source", "source": ""})
+        else:
+            self.fallback_said = False
         with self.lock:
             self.lines.append(line)
         self.events({"type": "line", **line})

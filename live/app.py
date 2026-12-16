@@ -73,6 +73,7 @@ sys.path.insert(0, str(HERE.parent))
 import copilot  # noqa: E402
 import gcal  # noqa: E402
 import recordings  # noqa: E402
+import external  # noqa: E402
 import updater  # noqa: E402
 import diagnostics  # noqa: E402
 from session import CallSession  # noqa: E402
@@ -388,6 +389,11 @@ class CopilotApp:
             return
         keyboard.GlobalHotKeys({"<ctrl>+<alt>+p": self.toggle}).run()
 
+    def external_line(self, source: str, speaker: str, text: str) -> bool:
+        """A line from Otter's live page (browser extension). Used only while switched on."""
+        s = self.session
+        return bool(s and s.running and s.external_line(source, speaker, text))
+
     def on_loaded(self) -> None:
         log.info("window ready (version %s)", APP_VERSION)
         self.emit({"type": "version", "version": APP_VERSION})
@@ -398,6 +404,7 @@ class CopilotApp:
                      threading.Thread(target=self.watch_calendar, name="calendar", daemon=True).start(),
                      lambda: None if (self.test_wav or self.report or self.update_test) else
                      threading.Thread(target=self.watch_updates, name="updates", daemon=True).start(),
+                     lambda: None if self.test_wav else external.serve(self.external_line),
                      lambda: None if not self.update_test else
                      threading.Thread(target=self._update_test, name="update-test", daemon=True).start()):
             try:
