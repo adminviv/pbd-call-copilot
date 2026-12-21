@@ -2,7 +2,7 @@
 ; Installs for the current user only (no admin prompt). Files installed this way
 ; don't carry the "downloaded from the internet" mark that broke the zip.
 #ifndef AppVersion
-  #define AppVersion "1.0"
+  #define AppVersion "1"
 #endif
 
 [Setup]

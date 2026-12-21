@@ -37,7 +37,7 @@ jobs:
         with:
           tag_name: build-${{ inputs.run_id }}
           name: PBD Call Copilot v1
-          body: "Internal version (Apple Silicon Mac app to follow)"
+          body: "Version 1"
           make_latest: true
           files: |
             version.txt

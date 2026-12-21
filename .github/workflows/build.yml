@@ -63,7 +63,7 @@ jobs:
         run: |
           $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
           if (-not (Test-Path $iscc)) { choco install innosetup -y --no-progress; }
-          & $iscc /DAppVersion=1.0.${{ github.run_number }} installer\windows.iss
+          & $iscc /DAppVersion=1 installer\windows.iss   # Andrew only ever sees version 1
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - uses: actions/upload-artifact@v4
         with:
@@ -165,6 +165,7 @@ jobs:
           PLIST="dist/PBD Call Copilot.app/Contents/Info.plist"
           plutil -insert NSMicrophoneUsageDescription -string "PBD Call Copilot listens to your side of the call to suggest questions. Audio is never saved." "$PLIST"
           plutil -replace LSMinimumSystemVersion -string "13.0" "$PLIST"
+          plutil -replace CFBundleShortVersionString -string "1" "$PLIST"   # shown as version 1 only
           codesign --force --deep --sign - "dist/PBD Call Copilot.app"
       - name: Play the test call through the built app
         env:
@@ -221,7 +222,7 @@ jobs:
         with:
           tag_name: build-${{ github.run_id }}
           name: PBD Call Copilot v1
-          body: "Internal version 1.0.${{ github.run_number }}"
+          body: "Version 1"
           make_latest: true
           files: |
             version.txt
