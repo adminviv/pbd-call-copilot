@@ -1,0 +1,47 @@
+# Use only when GitHub has no Apple Silicon Mac machine free: publishes a finished Build run's
+# Windows (self-tested) and Intel Mac apps. If that run's Apple Silicon job later succeeds, its
+# own release step adds the Apple Silicon app to the same release.
+name: Publish without Apple Silicon
+on:
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: "Build run id (Windows build and Windows self-test passed)"
+        required: true
+permissions:
+  contents: write
+  actions: read
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: src
+      - uses: actions/download-artifact@v4
+        with:
+          run-id: ${{ inputs.run_id }}
+          github-token: ${{ github.token }}
+          pattern: "{windows,mac-x86_64}"
+          merge-multiple: true
+      - name: Version, checksums, Otter link
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          N=$(gh api repos/${{ github.repository }}/actions/runs/${{ inputs.run_id }} --jq .run_number)
+          echo "1.0.$N" > version.txt
+          (cd src && zip -r ../PBD-Call-Copilot-Otter-Link.zip otter-extension)
+          sha256sum PBD-Call-Copilot-Setup.exe PBD-Call-Copilot-Mac-Intel.zip > checksums.txt
+          cat version.txt checksums.txt
+      - uses: softprops/action-gh-release@v2
+        with:
+          tag_name: build-${{ inputs.run_id }}
+          name: PBD Call Copilot v1
+          body: "Internal version (Apple Silicon Mac app to follow)"
+          make_latest: true
+          files: |
+            version.txt
+            checksums.txt
+            PBD-Call-Copilot-Setup.exe
+            PBD-Call-Copilot-Mac-Intel.zip
+            PBD-Call-Copilot-Otter-Link.zip
