@@ -219,7 +219,7 @@ details.tx div{padding:0 18px 14px;font-size:14px;line-height:1.6;color:var(--bo
       </div>
     </div>
   </div>
-  <footer><span data-ver>v1</span><button class="linkbtn" type="button" id="soundbtn">Sound settings</button><button class="linkbtn" type="button" id="checkbtn">Call checklist</button><button class="linkbtn" type="button" id="reportbtn">Report a problem</button><span data-share>Hidden from screen share</span></footer>
+  <footer><span data-ver>v1</span><button class="linkbtn" type="button" id="soundbtn">Sound settings</button><button class="linkbtn" type="button" id="checkbtn">Call checklist</button><button class="linkbtn" type="button" id="otterbtn">Connect Otter</button><button class="linkbtn" type="button" id="reportbtn">Report a problem</button><span data-share>Hidden from screen share</span></footer>
 </section>
 
 <!-- 2 · Listening -->
@@ -571,6 +571,15 @@ async function loadChecklist(){
   renderChecklist();
   if (SETUP.some(id => !ticks[id]) && !on && $("updatepop").hidden) openChecklist();   // opens by itself until setup is done
 }
+// -- Otter: sign in once; then the Copilot uses Otter's live transcript on calls Otter joins --
+function otterLabel(on){ $("otterbtn").textContent = on ? "Otter connected" : "Connect Otter"; }
+async function loadOtter(){ const a = api(); if (a && a.otter_status) otterLabel((await a.otter_status()).connected); }
+$("otterbtn").onclick = () => {
+  const a = api(); if (!a) return;
+  notice("An Otter window opens: sign in as you normally do. It closes by itself once you're in.", "");
+  a.otter_connect();
+};
+
 $("reportbtn").onclick = async () => {
   const r = api() ? await api().export_report() : {ok: false, message: "Not available here"};
   notice(r.ok ? `Saved "${r.name}" to your Desktop. Please email it to Genevieve. It contains no words from your calls, only timings, settings and errors.` : r.message, r.ok ? "good" : "bad");
@@ -630,6 +639,8 @@ window.onCopilotEvent = (e) => {
     $("heardwho").textContent = "Last heard · " + who(e);
     $("heard").textContent = e.text;
     const d = document.createElement("div"); d.innerHTML = `<span>${esc(who(e))}</span>${esc(e.text)}`; $("transcript").appendChild(d);
+  } else if (e.type === "otter"){
+    otterLabel(e.connected); if (e.message) notice(e.message, e.connected ? "good" : "");
   } else if (e.type === "source"){
     notice(e.source ? `Using ${e.source}'s live transcript (with speaker names).` :
            "Otter's transcript stopped, so the Copilot is transcribing on this computer again.", e.source ? "good" : "");
@@ -669,7 +680,7 @@ window.onCopilotEvent = (e) => {
     bars.forEach((b, i) => b.style.height = Math.max(3, h - [3, 0, 2][i]) + "px");
   }
 };
-window.addEventListener("pywebviewready", () => { loadRecs(); loadChecklist(); });
+window.addEventListener("pywebviewready", () => { loadRecs(); loadChecklist(); loadOtter(); });
 </script>
 </body>
 </html>

@@ -74,6 +74,7 @@ import copilot  # noqa: E402
 import gcal  # noqa: E402
 import recordings  # noqa: E402
 import external  # noqa: E402
+import otter_live  # noqa: E402
 import updater  # noqa: E402
 import diagnostics  # noqa: E402
 from session import CallSession  # noqa: E402
@@ -94,6 +95,15 @@ class Api:
 
     def toggle(self):
         self._app.toggle()
+
+    def otter_status(self) -> dict:
+        return {"connected": otter_live.is_connected()}
+
+    def otter_connect(self):
+        self._app.otter.connect()
+
+    def otter_disconnect(self):
+        self._app.otter.disconnect()
 
     def star(self, ask: str):
         if self._app.session:
@@ -199,6 +209,7 @@ class CopilotApp:
         self.ui_lock = threading.Lock()
         self.ui_ready = False
         self.ui_backlog = []
+        self.otter = otter_live.OtterLink(self.emit)
 
     # -- events from the session -> the panel ----------------------------
     def emit(self, event: dict) -> None:
@@ -241,6 +252,7 @@ class CopilotApp:
         log.info("switch pressed (currently %s)", "on" if self.session and self.session.running else "off")
         with self.toggle_lock:
             if self.session and self.session.running:
+                self.otter.stop()
                 self.session.stop()
                 self.session = None
             elif not (copilot.has_key() or self.offline):
@@ -255,6 +267,9 @@ class CopilotApp:
                                            meeting=gcal.meeting_context(current), meeting_info=current,
                                            app_version=APP_VERSION)
                 self.session.start()
+                if not self.test_wav:   # Otter's live transcript, if Otter is on this call
+                    s = self.session
+                    self.otter.start(lambda spk, text: s.running and s.external_line("Otter", spk, text))
                 if self.report and not hasattr(self, "first_session_started"):
                     self.first_session_started = self.session.started
 
@@ -459,7 +474,9 @@ class CopilotApp:
             width=760, height=1000, min_size=(480, 600), background_color="#F3F6FC",
         )
         self.window.events.loaded += self._page_loaded
-        webview.start(self.on_loaded)
+        # keep Otter's sign-in between runs (on this computer only)
+        otter_live.STORAGE.mkdir(parents=True, exist_ok=True)
+        webview.start(self.on_loaded, private_mode=False, storage_path=str(otter_live.STORAGE))
 
 
 if __name__ == "__main__":
