@@ -33,7 +33,7 @@ def check(name, got, want):
 results = [
     check("accepted Zoom call with 2 people is confirmed", gcal.is_confirmed(event(), CAL), (True, "")),
     check("cancelled event", gcal.is_confirmed(event(status="cancelled"), CAL)[0], False),
-    check("only one person", gcal.is_confirmed(event(attendees=[{"email": CAL, "responseStatus": "accepted"}]), CAL)[1],
+    check("only one person", gcal.is_confirmed(event(organizer={"email": CAL}, attendees=[{"email": CAL, "responseStatus": "accepted"}]), CAL)[1],
           "fewer than 2 people invited"),
     check("declined", gcal.is_confirmed(event(attendees=[{"email": CAL, "responseStatus": "declined"},
                                                           {"email": "x@y.org"}]), CAL)[1], "declined"),
@@ -46,8 +46,31 @@ results = [
     check("Teams link in description counts",
           gcal.is_confirmed(event(location="", description="Join: https://teams.microsoft.com/l/meetup"), CAL)[0], True),
     check("meeting rooms are not people",
-          gcal.is_confirmed(event(attendees=[{"email": CAL, "responseStatus": "accepted"},
+          gcal.is_confirmed(event(organizer={"email": CAL},
+                                  attendees=[{"email": CAL, "responseStatus": "accepted"},
                                              {"email": "room@res.org", "resource": True}]), CAL)[0], False),
+]
+
+# Calendly: the invite lists only the person who booked, and links to calendly.com (the Dec 22 Teams call)
+def calendly(kind="microsoft_teams", status="accepted", **kw):
+    return event(organizer={"email": "noreply@calendly.com", "displayName": "Sam Host"},
+                 attendees=[{"email": CAL, "self": True, "responseStatus": status}],
+                 location=f"https://calendly.com/events/abc-123/{kind}", **kw)
+
+
+manage = "Cancel: https://calendly.com/cancellations/abc Reschedule: https://calendly.com/reschedulings/abc"
+results += [check(f"Calendly {k} booking is confirmed", gcal.is_confirmed(calendly(k), CAL), (True, ""))
+            for k in ("microsoft_teams", "zoom", "google_meet", "webex")]
+results += [
+    check("Calendly booking names the host", gcal.summarize(calendly(), CAL, "Owner")["attendees"], ["owner", "Sam Host"]),
+    check("declined Calendly booking", gcal.is_confirmed(calendly(status="declined"), CAL)[1], "declined"),
+    check("Calendly in-person booking has no video link",
+          gcal.is_confirmed({**calendly(description=manage), "location": "12 Main St"}, CAL)[1], "no video-call link"),
+    check("own event without guests still isn't a meeting",
+          gcal.is_confirmed(event(organizer={"email": CAL, "self": True}, attendees=[]), CAL)[1], "fewer than 2 people invited"),
+    check("a secondary calendar isn't a person",
+          gcal.is_confirmed(event(organizer={"email": "x@group.calendar.google.com"},
+                                  attendees=[{"email": CAL, "responseStatus": "accepted"}]), CAL)[0], False),
 ]
 
 m = gcal.summarize(event(), CAL, "Owner")

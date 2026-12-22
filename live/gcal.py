@@ -6,9 +6,10 @@ shared with it, e.g. Andrew's shared calendar when Genevieve signs in.
 
 The Copilot can only be switched on during a confirmed meeting:
   - the event is confirmed (not cancelled) and has a start and end time
-  - at least 2 people are invited
+  - at least 2 people are in it (an outside host counts even when the invite
+    doesn't list them: scheduling tools such as Calendly list only the guest)
   - the calendar's owner organised it or accepted it (not declined / no reply)
-  - it has a video-call link (Zoom, Teams, Meet, Webex)
+  - it has a video-call link (Zoom, Teams, Meet, Webex, or Calendly's link to one)
   - now is between 10 minutes before the start and 15 minutes after the end
 
 Stored on this computer only: the sign-in token in ~/.pbd-copilot/google_token.json.
@@ -30,7 +31,9 @@ TOKEN = HOME / "google_token.json"
 EARLY_MIN, LATE_MIN = 10, 15          # switch works 10 min before start to 15 min after end
 LOOK_BACK_DAYS, LOOK_AHEAD_DAYS = 7, 7
 VIDEO = re.compile(r"(zoom\.us/|zoomgov\.com/|teams\.microsoft\.com/|teams\.live\.com/|"
-                   r"meet\.google\.com/|webex\.com/)", re.I)
+                   r"meet\.google\.com/|webex\.com/|"
+                   # Calendly's own join link, which forwards to the call (Teams call missed on Dec 22)
+                   r"calendly\.com/events/[^/\s]+/(?:microsoft_teams|zoom|google_meet|webex))", re.I)
 API = "https://www.googleapis.com/calendar/v3"
 
 
@@ -240,12 +243,25 @@ def fetch_events(now: Optional[dt.datetime] = None) -> List[Dict]:
     return sorted(merged.values(), key=lambda m: m["start"])
 
 
+def outside_host(ev: Dict, calendar_id: str) -> Optional[Dict]:
+    """The organiser, when it's someone else who isn't on the guest list. Calendly invites come
+    from "noreply@calendly.com" with the host's name and list only the person who booked."""
+    host = ev.get("organizer", {})
+    email = host.get("email", "").lower()
+    if (not email or host.get("self") or email == calendar_id.lower()
+            or email.endswith("calendar.google.com")):   # a calendar, not a person
+        return None
+    if any(a.get("organizer") or a.get("email", "").lower() == email for a in ev.get("attendees", [])):
+        return None
+    return host
+
+
 def is_confirmed(ev: Dict, calendar_id: str) -> Tuple[bool, str]:
     """The rule in the module docstring. Returns (confirmed, reason if not)."""
     if ev.get("status") != "confirmed":
         return False, "cancelled"
     people = [a for a in ev.get("attendees", []) if not a.get("resource")]
-    if len(people) < 2:
+    if len(people) + bool(outside_host(ev, calendar_id)) < 2:
         return False, "fewer than 2 people invited"
     owner = calendar_id.lower()
     organizer = ev.get("organizer", {})
@@ -273,6 +289,9 @@ def video_link(ev: Dict) -> str:
 def summarize(ev: Dict, calendar_id: str, calendar_name: str) -> Dict:
     ok, why = is_confirmed(ev, calendar_id)
     people = [a for a in ev.get("attendees", []) if not a.get("resource")]
+    host = outside_host(ev, calendar_id)
+    if host and (host.get("displayName") or "reply" not in host["email"].lower()):
+        people.append(host)
     return {
         "id": ev.get("id"), "title": ev.get("summary") or "(no title)",
         "start": ev["start"]["dateTime"], "end": ev["end"]["dateTime"],
