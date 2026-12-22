@@ -1,4 +1,4 @@
-"""Checks the confirmed-meeting rule without any Google account.
+"""Checks which calendar events count as calls without any Google account.
 
     python tests/test_gcal.py
 """
@@ -33,22 +33,17 @@ def check(name, got, want):
 results = [
     check("accepted Zoom call with 2 people is confirmed", gcal.is_confirmed(event(), CAL), (True, "")),
     check("cancelled event", gcal.is_confirmed(event(status="cancelled"), CAL)[0], False),
-    check("only one person", gcal.is_confirmed(event(organizer={"email": CAL}, attendees=[{"email": CAL, "responseStatus": "accepted"}]), CAL)[1],
-          "fewer than 2 people invited"),
+    check("own event with a video link and no other guest is a call", gcal.is_confirmed(event(organizer={"email": CAL}, attendees=[{"email": CAL, "responseStatus": "accepted"}]), CAL)[0], True),
     check("declined", gcal.is_confirmed(event(attendees=[{"email": CAL, "responseStatus": "declined"},
                                                           {"email": "x@y.org"}]), CAL)[1], "declined"),
-    check("no reply yet", gcal.is_confirmed(event(attendees=[{"email": CAL, "responseStatus": "needsAction"},
-                                                              {"email": "x@y.org"}]), CAL)[1], "not accepted yet"),
+    check("not answered yet is still a call", gcal.is_confirmed(event(attendees=[{"email": CAL, "responseStatus": "needsAction"},
+                                                              {"email": "x@y.org"}]), CAL), (True, "")),
     check("organiser counts as accepted",
           gcal.is_confirmed(event(organizer={"email": CAL}, attendees=[{"email": CAL}, {"email": "x@y.org"}]), CAL)[0], True),
     check("no video link", gcal.is_confirmed(event(location="Room 4"), CAL)[1], "no video-call link"),
     check("Google Meet link counts", gcal.is_confirmed(event(location="", hangoutLink="https://meet.google.com/abc"), CAL)[0], True),
     check("Teams link in description counts",
           gcal.is_confirmed(event(location="", description="Join: https://teams.microsoft.com/l/meetup"), CAL)[0], True),
-    check("meeting rooms are not people",
-          gcal.is_confirmed(event(organizer={"email": CAL},
-                                  attendees=[{"email": CAL, "responseStatus": "accepted"},
-                                             {"email": "room@res.org", "resource": True}]), CAL)[0], False),
 ]
 
 # Calendly: the invite lists only the person who booked, and links to calendly.com (the Dec 22 Teams call)
@@ -66,22 +61,26 @@ results += [
     check("declined Calendly booking", gcal.is_confirmed(calendly(status="declined"), CAL)[1], "declined"),
     check("Calendly in-person booking has no video link",
           gcal.is_confirmed({**calendly(description=manage), "location": "12 Main St"}, CAL)[1], "no video-call link"),
-    check("own event without guests still isn't a meeting",
-          gcal.is_confirmed(event(organizer={"email": CAL, "self": True}, attendees=[]), CAL)[1], "fewer than 2 people invited"),
+    check("own event with a Zoom link and no guests is a call (Peroxiclub, RAO)",
+          gcal.is_confirmed(event(organizer={"email": CAL, "self": True}, attendees=[]), CAL), (True, "")),
+    check("own event without a link isn't a call",
+          gcal.is_confirmed(event(organizer={"email": CAL, "self": True}, attendees=[], location=""), CAL)[0], False),
     check("a secondary calendar isn't a person",
-          gcal.is_confirmed(event(organizer={"email": "x@group.calendar.google.com"},
-                                  attendees=[{"email": CAL, "responseStatus": "accepted"}]), CAL)[0], False),
+          gcal.summarize(event(organizer={"email": "x@group.calendar.google.com"},
+                               attendees=[{"email": CAL, "responseStatus": "accepted"}]), CAL, "Owner")["attendees"], ["owner"]),
+    check("replies", [gcal.reply(calendly(status=x), CAL) for x in ("accepted", "tentative", "needsAction", "declined")],
+          ["accepted", "tentative", "needsAction", "declined"]),
 ]
 
 m = gcal.summarize(event(), CAL, "Owner")
 at = lambda h, mi: dt.datetime(2026, 10, 28, h, mi, tzinfo=dt.timezone.utc)  # noqa: E731
 results += [
-    check("switch not allowed 11 min before start", gcal.active_meeting([m], at(14, 49)), None),
-    check("switch allowed 10 min before start", gcal.active_meeting([m], at(14, 50)) is m, True),
-    check("switch allowed during the meeting", gcal.active_meeting([m], at(15, 20)) is m, True),
-    check("switch allowed 15 min after the end", gcal.active_meeting([m], at(15, 45)) is m, True),
-    check("switch not allowed 16 min after the end", gcal.active_meeting([m], at(15, 46)), None),
-    check("unconfirmed meeting never allows the switch",
+    check("not the current call 11 min before start", gcal.active_meeting([m], at(14, 49)), None),
+    check("the current call 10 min before start", gcal.active_meeting([m], at(14, 50)) is m, True),
+    check("the current call during the meeting", gcal.active_meeting([m], at(15, 20)) is m, True),
+    check("the current call 15 min after the end", gcal.active_meeting([m], at(15, 45)) is m, True),
+    check("not the current call 16 min after the end", gcal.active_meeting([m], at(15, 46)), None),
+    check("an event without a video link never names the call",
           gcal.active_meeting([gcal.summarize(event(location="Room 4"), CAL, "Owner")], at(15, 10)), None),
     check("meeting context names title and people", "Lab call" in gcal.meeting_context(m) and "researcher" in gcal.meeting_context(m), True),
 ]
@@ -119,6 +118,17 @@ now_on = gcal.summarize(occurrence(7, 18), CAL, "Owner")
 results += [
     check("a meeting under way beats one that just ended (still in its 15-min grace)",
           gcal.active_meeting([earlier, now_on], dt.datetime(2026, 12, 7, 18, 5, tzinfo=dt.timezone.utc)) is now_on, True),
+]
+
+maybe = gcal.summarize(event(summary="Webinar", organizer={"email": "host@x.org"},
+                             attendees=[{"email": CAL, "responseStatus": "needsAction"}]), CAL, "Owner")
+results += [
+    check("an accepted call beats an unanswered one at the same time",
+          gcal.active_meeting([maybe, m], at(15, 10)) is m, True),
+    check("calendar call: stays on through 4 min of silence", gcal.quiet_too_long(True, 240), ""),
+    check("calendar call: off after 5 min of silence past its time", bool(gcal.quiet_too_long(True, 301)), True),
+    check("unlisted call: stays on through 14 min of silence", gcal.quiet_too_long(False, 840), ""),
+    check("unlisted call: off after 15 min of silence", bool(gcal.quiet_too_long(False, 901)), True),
 ]
 
 # Dec 12: a calendar refresh that half-fails must not make the running meeting disappear

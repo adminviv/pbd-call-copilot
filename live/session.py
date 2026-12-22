@@ -49,7 +49,7 @@ class CallSession:
         self._ui = events
         self.diag = CallDiagnostics(app_version)
         self.devices = audio.chosen() if not test_wav else {"mic": "", "speaker": ""}
-        self.meeting = meeting   # calendar details of the confirmed meeting (title, people, agenda)
+        self.meeting = meeting   # calendar details of the call, if it's on the calendar (title, people, agenda)
         self.meeting_info = meeting_info or {}
         self.cards_shown: List[Dict] = []   # everything kept for Recordings
         self.plain: List[Dict] = []

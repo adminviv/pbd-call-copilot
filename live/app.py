@@ -81,7 +81,6 @@ from session import CallSession  # noqa: E402
 
 CHECKLIST = Path.home() / ".pbd-copilot" / "checklist.json"   # ticks in the in-app "Call checklist"
 APP_VERSION = "dev"   # the release build writes the real number here
-OVERRUN_QUIET_S = 300  # after the meeting's time, switch off only once nobody has spoken for 5 min
 IS_WINDOWS = sys.platform.startswith("win")
 IS_MAC = sys.platform == "darwin"
 
@@ -273,8 +272,6 @@ class CopilotApp:
                 # never fail silently: say why nothing happens
                 self.emit({"type": "error", "message":
                            "There is no PBD key on this computer, so it can't start. Ask Genevieve for the key."})
-            elif not self.test_wav and not self.current_meeting():
-                self.emit({"type": "error", "message": self.why_no_meeting()})
             else:
                 current = None if self.test_wav else self.current_meeting()
                 self.session = CallSession(self.emit, test_wav=self.test_wav, offline=self.offline,
@@ -287,21 +284,13 @@ class CopilotApp:
                 if self.report and not hasattr(self, "first_session_started"):
                     self.first_session_started = self.session.started
 
-    # -- calendar: the switch only works during a confirmed meeting ----------
+    # -- calendar: names the call; the switch works with or without it ------
     def current_meeting(self):
         with self.meetings_lock:
             return gcal.active_meeting(self.meetings)
 
-    def why_no_meeting(self) -> str:
-        if not gcal.client_config():
-            return "Calendar sign-in isn't set up in this version of the app. Ask Genevieve for the latest version."
-        if not gcal.TOKEN.exists():
-            return "Sign in with Google first, so the Copilot can see your meetings."
-        return ("No confirmed meeting right now. The Copilot works during confirmed meetings on your "
-                "calendar, from 10 minutes before the start to 15 minutes after the end.")
-
     def refresh_meetings(self) -> None:
-        """Reload the calendar and tell the panel; switch off if the meeting has ended."""
+        """Reload the calendar and tell the panel; switch off a call that is over."""
         failed = False
         try:
             email = gcal.signed_in_email()
@@ -324,12 +313,14 @@ class CopilotApp:
         active = self.current_meeting()
         self.emit({"type": "meetings", "configured": bool(gcal.client_config()), "account": email or "",
                    "items": items, "active": active["id"] if active else "", "error": error})
-        if (not self.test_wav and not failed and self.session and self.session.running and not active
-                and self.session.quiet_for() > OVERRUN_QUIET_S):
-            # The meeting's time is over AND nobody has spoken for a while. Calls that run past
+        s = self.session
+        over = ("" if self.test_wav or failed or active or not (s and s.running)
+                else gcal.quiet_too_long(bool(s.meeting_info), s.quiet_for()))
+        if over:
+            # No calendar call now AND nobody has spoken for a while. Calls that run past
             # their calendar slot keep going (Andrew's 90-min call booked for 60 min, Dec 12).
             self.toggle()
-            self.emit({"type": "warning", "message": "The meeting has ended, so the Copilot switched off."})
+            self.emit({"type": "warning", "message": over})
 
     # -- updates: "Update available" on Home, one click to install -----------
     def watch_updates(self) -> None:

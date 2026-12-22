@@ -4,13 +4,12 @@ Any Google account can sign in. The app asks only to READ calendars (no Gmail,
 no changes): it sees the signed-in account's own calendar plus every calendar
 shared with it, e.g. Andrew's shared calendar when Genevieve signs in.
 
-The Copilot can only be switched on during a confirmed meeting:
-  - the event is confirmed (not cancelled) and has a start and end time
-  - at least 2 people are in it (an outside host counts even when the invite
-    doesn't list them: scheduling tools such as Calendly list only the guest)
-  - the calendar's owner organised it or accepted it (not declined / no reply)
+The switch works on ANY call, on the calendar or not (Genevieve, Dec 23: allow everything
+now, add limits later). The calendar gives the call its title, people and agenda. An event
+counts as a call when:
+  - it isn't cancelled or declined
   - it has a video-call link (Zoom, Teams, Meet, Webex, or Calendly's link to one)
-  - now is between 10 minutes before the start and 15 minutes after the end
+It is the current call from 10 minutes before the start to 15 minutes after the end.
 
 Stored on this computer only: the sign-in token in ~/.pbd-copilot/google_token.json.
 """
@@ -28,7 +27,9 @@ SCOPES = ["openid", "https://www.googleapis.com/auth/userinfo.email",
           "https://www.googleapis.com/auth/calendar.readonly"]
 HOME = Path.home() / ".pbd-copilot"
 TOKEN = HOME / "google_token.json"
-EARLY_MIN, LATE_MIN = 10, 15          # switch works 10 min before start to 15 min after end
+EARLY_MIN, LATE_MIN = 10, 15          # "the current call": 10 min before start to 15 min after end
+OVERRUN_QUIET_S = 300                 # a calendar call past its time: off after 5 min without speech
+UNLISTED_QUIET_S = 900                # a call that isn't on the calendar: off after 15 min without speech
 LOOK_BACK_DAYS, LOOK_AHEAD_DAYS = 7, 7
 VIDEO = re.compile(r"(zoom\.us/|zoomgov\.com/|teams\.microsoft\.com/|teams\.live\.com/|"
                    r"meet\.google\.com/|webex\.com/|"
@@ -256,21 +257,26 @@ def outside_host(ev: Dict, calendar_id: str) -> Optional[Dict]:
     return host
 
 
-def is_confirmed(ev: Dict, calendar_id: str) -> Tuple[bool, str]:
-    """The rule in the module docstring. Returns (confirmed, reason if not)."""
-    if ev.get("status") != "confirmed":
-        return False, "cancelled"
-    people = [a for a in ev.get("attendees", []) if not a.get("resource")]
-    if len(people) + bool(outside_host(ev, calendar_id)) < 2:
-        return False, "fewer than 2 people invited"
+def reply(ev: Dict, calendar_id: str) -> str:
+    """The calendar owner's answer: accepted, tentative, declined or needsAction. Events they
+    organised, or added to their own calendar without guests, count as accepted."""
     owner = calendar_id.lower()
-    organizer = ev.get("organizer", {})
+    people = ev.get("attendees", [])
     me = next((a for a in people if a.get("self") or a.get("email", "").lower() == owner), None)
+    status = (me or {}).get("responseStatus")
+    organizer = ev.get("organizer", {})
     organised = organizer.get("self") or organizer.get("email", "").lower() == owner
-    if not organised:
-        status = (me or {}).get("responseStatus")
-        if status != "accepted":
-            return False, {"declined": "declined", "tentative": "only tentative"}.get(status, "not accepted yet")
+    if status == "declined" or (status and not organised):
+        return status
+    return "accepted" if organised or not people else "needsAction"
+
+
+def is_confirmed(ev: Dict, calendar_id: str) -> Tuple[bool, str]:
+    """Is this calendar event a call? The rule in the module docstring. Returns (yes, reason if not)."""
+    if ev.get("status") == "cancelled":
+        return False, "cancelled"
+    if reply(ev, calendar_id) == "declined":
+        return False, "declined"
     if not video_link(ev):
         return False, "no video-call link"
     return True, ""
@@ -295,7 +301,7 @@ def summarize(ev: Dict, calendar_id: str, calendar_name: str) -> Dict:
     return {
         "id": ev.get("id"), "title": ev.get("summary") or "(no title)",
         "start": ev["start"]["dateTime"], "end": ev["end"]["dateTime"],
-        "calendar": calendar_name, "confirmed": ok, "why_not": why,
+        "calendar": calendar_name, "confirmed": ok, "why_not": why, "reply": reply(ev, calendar_id),
         "attendees": [a.get("displayName") or a.get("email", "").split("@")[0] for a in people],
         "description": re.sub(r"https?://\S+", "", ev.get("description", "") or "")[:800],
     }
@@ -306,15 +312,26 @@ def _t(s: str) -> dt.datetime:
 
 
 def active_meeting(meetings: List[Dict], now: Optional[dt.datetime] = None) -> Optional[Dict]:
-    """The confirmed meeting the switch may be used for right now, if any."""
+    """The calendar call going on right now, if any."""
     now = now or dt.datetime.now(dt.timezone.utc)
     open_now = [m for m in meetings if m["confirmed"]
                 and _t(m["start"]) - dt.timedelta(minutes=EARLY_MIN) <= now
                 <= _t(m["end"]) + dt.timedelta(minutes=LATE_MIN)]
-    # A meeting that is actually under way beats one that just ended (still in its grace period)
+    # One Andrew accepted beats one still unanswered or tentative. Then:
+    # a meeting that is actually under way beats one that just ended (still in its grace period)
     # or is about to start; then the one starting closest to now.
-    return min(open_now, key=lambda m: (not (_t(m["start"]) <= now <= _t(m["end"])),
+    return min(open_now, key=lambda m: (m.get("reply", "accepted") != "accepted",
+                                        not (_t(m["start"]) <= now <= _t(m["end"])),
                                         abs((_t(m["start"]) - now).total_seconds())), default=None)
+
+
+def quiet_too_long(on_calendar: bool, quiet_s: float) -> str:
+    """With no calendar call going on: the message to switch off with, or "" to stay on.
+    Only silence ends a call, so one that runs over or isn't on the calendar keeps going."""
+    if on_calendar:
+        return "The meeting has ended, so the Copilot switched off." if quiet_s > OVERRUN_QUIET_S else ""
+    return ("Nobody has spoken for 15 minutes, so the Copilot switched off."
+            if quiet_s > UNLISTED_QUIET_S else "")
 
 
 def meeting_context(m: Optional[Dict]) -> str:

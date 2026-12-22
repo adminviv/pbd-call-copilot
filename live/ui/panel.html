@@ -38,7 +38,6 @@ button:focus-visible,a:focus-visible,input:focus-visible,summary:focus-visible{o
 .knob{width:16px;height:16px;background:#fff;transition:transform .32s cubic-bezier(.34,1.4,.5,1)}
 .toggle.on{background:var(--btn);border-color:transparent;color:#fff;box-shadow:0 6px 16px rgba(4,132,158,.28)}
 .toggle.on .track{background:#fff} .toggle.on .knob{background:#037A91;transform:translateX(18px)}
-.toggle.nomeet{opacity:.6}
 /* notice */
 .notice{margin:14px 24px 0;padding:12px 16px;font-size:14px;line-height:1.45;background:linear-gradient(100deg,#FBF0C8 0%,#FFF9E6 100%);border:1px solid #EAD48A;color:#5C4500}
 .notice.bad{background:linear-gradient(100deg,#FBE3E0 0%,#FFF5F3 100%);border-color:#EBB3AC;color:var(--bad)}
@@ -407,7 +406,7 @@ async function signIn(btn){
   const r = api() ? await api().sign_in() : {ok: false, message: "Not available here"};
   if (!r.ok){ btn.disabled = false; btn.textContent = "Sign in with Google"; notice(r.message, "bad"); }
 }
-const signInBox = () => `<div class="card signin-box"><b class="h" style="font-size:20px;color:var(--text)">Connect your calendar</b>Sign in with Google so the Copilot can see your meetings. It only reads your calendar, never your email, and works only during confirmed meetings.<div><button class="primary" type="button" onclick="signIn(this)">Sign in with Google</button></div></div>`;
+const signInBox = () => `<div class="card signin-box"><b class="h" style="font-size:20px;color:var(--text)">Connect your calendar</b>Sign in with Google so the Copilot can see your meetings. It only reads your calendar, never your email. On a call right now? You can use the switch without signing in.<div><button class="primary" type="button" onclick="signIn(this)">Sign in with Google</button></div></div>`;
 
 function renderHome(){
   const box = $("homecard");
@@ -418,7 +417,7 @@ function renderHome(){
   const today = items.filter(m => m.confirmed && sameDay(new Date(m.start), now));
   const next = items.find(m => m.confirmed && m.id !== meet.active && new Date(m.start) > now);
   const active = items.find(m => m.id === meet.active);
-  $("homesub").textContent = today.length ? `You have ${today.length} confirmed call${today.length > 1 ? "s" : ""} today.` : "No confirmed calls today.";
+  $("homesub").textContent = today.length ? `You have ${today.length} call${today.length > 1 ? "s" : ""} today.` : "No calls on your calendar today.";
   $("tm1").textContent = `${today.length} call${today.length === 1 ? "" : "s"} today`;
   $("tm2").textContent = next ? `Next: ${next.title} · ${sameDay(new Date(next.start), now) ? "" : fmtDate(next.start) + ", "}${fmtTime(next.start)}` : "Nothing else coming up";
   if (active){
@@ -433,13 +432,15 @@ function renderHome(){
   } else {
     box.innerHTML = `<section class="card now"><div class="tag" style="color:var(--muted)">NO CALL RIGHT NOW</div>
       <div class="name h">${next ? esc(next.title) : "You're all clear"}</div>
-      <div class="meta">${next ? `Next call ${sameDay(new Date(next.start), now) ? "today" : fmtDate(next.start)} at ${fmtTime(next.start)}. The switch works from 10 minutes before it starts.` : "No confirmed calls in the next 7 days."}</div></section>`;
+      <div class="meta">${next ? `Next call ${sameDay(new Date(next.start), now) ? "today" : fmtDate(next.start)} at ${fmtTime(next.start)}.` : "No calls on your calendar in the next 7 days."}</div>
+      <div class="meta">On a call that isn't on your calendar? You can start the Copilot anytime.</div>
+      <div class="startrow"><button class="primary" type="button" onclick="api() && api().toggle()"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg>Start Copilot</button><span class="keys">or press <b>${KEYS}</b></span></div></section>`;
   }
 }
 
 function meetRow(m){
   const isNow = m.id === meet.active, past = new Date(m.end) < new Date();
-  const chip = isNow ? `<span class="chip go">NOW · START</span>` : past ? `<span class="chip past">ENDED</span>` : `<span class="chip">CONFIRMED</span>`;
+  const chip = isNow ? `<span class="chip go">NOW · START</span>` : past ? `<span class="chip past">ENDED</span>` : `<span class="chip">${m.reply === "tentative" ? "TENTATIVE" : m.reply === "needsAction" ? "NOT ANSWERED" : "CONFIRMED"}</span>`;
   const people = m.attendees.length ? `${m.attendees.length + 1} people` : "";
   const inner = `<span class="t"><b class="h">${fmtTime(m.start)}</b><span>to ${fmtTime(m.end)}</span></span><span class="w"><b class="h">${esc(m.title)}</b><span>${esc(people)}${m.calendar ? " · " + esc(m.calendar) : ""}</span></span>${chip}`;
   return isNow ? `<button type="button" class="row edge" onclick="api() && api().toggle()">${inner}</button>` : `<div class="row card">${inner}</div>`;
@@ -462,10 +463,10 @@ function renderMeetings(){
     if (d !== lastDay){ html += `<div class="eyebrow group">${esc(d)}</div>`; lastDay = d; }
     html += meetRow(m);
   }
-  if (!calls.length) html += `<div class="empty">${tab === "today" ? "No confirmed calls today." : tab === "upcoming" ? "No confirmed calls in the next 7 days." : "No calls in the last 7 days."}</div>`;
-  if (other.length) html += `<details class="other"><summary>Other calendar items (${other.length}) · not calls, the Copilot stays off</summary>${other.map(m => `<div class="o"><span>${tab === "today" ? "" : fmtDate(m.start) + " "}${fmtTime(m.start)}</span><span style="color:var(--body)">${esc(m.title)}</span><span>${esc(where(m))}</span></div>`).join("")}</details>`;
+  if (!calls.length) html += `<div class="empty">${tab === "today" ? "No calls on your calendar today." : tab === "upcoming" ? "No calls on your calendar in the next 7 days." : "No calls in the last 7 days."}</div>`;
+  if (other.length) html += `<details class="other"><summary>Other calendar items (${other.length}) · no video link, or declined</summary>${other.map(m => `<div class="o"><span>${tab === "today" ? "" : fmtDate(m.start) + " "}${fmtTime(m.start)}</span><span style="color:var(--body)">${esc(m.title)}</span><span>${esc(where(m))}</span></div>`).join("")}</details>`;
   if (meet.error) html += `<div class="notice bad" style="margin:0">${esc(meet.error)}</div>`;
-  html += `<div class="tint rules"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#036E84" stroke-width="2" stroke-linecap="round" aria-hidden="true" style="flex-shrink:0;margin-top:1px"><circle cx="12" cy="12" r="9"/><path d="M12 8v.01M11 12h1v5h1"/></svg><span>The Copilot can be switched on from 10 minutes before a confirmed meeting until 15 minutes after it ends. Confirmed means you accepted it, 2 or more people are invited, and it has a Zoom, Meet, Teams or Webex link.</span></div>
+  html += `<div class="tint rules"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#036E84" stroke-width="2" stroke-linecap="round" aria-hidden="true" style="flex-shrink:0;margin-top:1px"><circle cx="12" cy="12" r="9"/><path d="M12 8v.01M11 12h1v5h1"/></svg><span>You can switch the Copilot on for any call, even one that isn't listed here. It never starts by itself. Calendar events with a Zoom, Meet, Teams or Webex link are listed as calls.</span></div>
     <div style="text-align:center"><button class="linkbtn" type="button" onclick="api() && api().sign_out()">Sign out of ${esc(meet.account)}</button></div>`;
   box.innerHTML = html;
 }
@@ -672,7 +673,6 @@ window.onCopilotEvent = (e) => {
     else { b.disabled = false; b.textContent = "Update"; notice(e.message, e.state === "failed" ? "bad" : ""); }
   } else if (e.type === "meetings"){
     meet = e;
-    all("[data-toggle]").forEach(b => b.classList.toggle("nomeet", !e.active && !on));
     if (on && e.active) $("livetitle").textContent = (e.items.find(m => m.id === e.active) || {}).title || "Call";
     renderHome(); renderMeetings();
   } else if (e.type === "level"){
