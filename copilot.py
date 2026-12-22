@@ -37,7 +37,7 @@ def _load_shared_env() -> None:
     """ANTHROPIC_API_KEY and ANTHROPIC_WORKSPACE_ID from ~/.pbd.env (env vars win)."""
     if not SHARED_ENV.exists():
         return
-    for line in SHARED_ENV.read_text().splitlines():
+    for line in SHARED_ENV.read_text(encoding="utf-8", errors="replace").splitlines():
         key, _, value = line.partition("=")
         if key in ("ANTHROPIC_API_KEY", "ANTHROPIC_WORKSPACE_ID") and value.strip():
             os.environ.setdefault(key, value.strip())
@@ -75,16 +75,16 @@ def save_key(key: str) -> str:
         return "That key was not accepted. Check it was copied in full."
     except Exception as e:  # offline etc. - still save, the call itself will retry
         print("key check skipped:", e)
-    lines = [l for l in (SHARED_ENV.read_text().splitlines() if SHARED_ENV.exists() else [])
+    lines = [l for l in (SHARED_ENV.read_text(encoding="utf-8", errors="replace").splitlines() if SHARED_ENV.exists() else [])
              if not l.startswith("ANTHROPIC_API_KEY=")]
-    SHARED_ENV.write_text("\n".join(lines + [f"ANTHROPIC_API_KEY={key}"]) + "\n")
+    SHARED_ENV.write_text("\n".join(lines + [f"ANTHROPIC_API_KEY={key}"]) + "\n", encoding="utf-8")
     os.environ["ANTHROPIC_API_KEY"] = key
     _client = None
     return ""
 
 
 def private_profile() -> str:
-    return PROFILE.read_text() if PROFILE.exists() else ""
+    return PROFILE.read_text(encoding="utf-8", errors="replace") if PROFILE.exists() else ""
 
 
 CONTEXT = """You support the CEO of PBD Project during live calls with researchers, funders, partners and

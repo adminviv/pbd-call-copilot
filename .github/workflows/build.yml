@@ -16,6 +16,9 @@ env:
   WHISPER_MODELS: base.en tiny.en   # ship inside the app; tiny.en is the slow-computer fallback
 
 jobs:
+  otter-window:
+    uses: ./.github/workflows/otter-window.yml
+
   windows:
     runs-on: windows-latest
     steps:
@@ -201,7 +204,7 @@ jobs:
           retention-days: 3
 
   release:
-    needs: [windows, selftest-windows, mac]
+    needs: [otter-window, windows, selftest-windows, mac]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4

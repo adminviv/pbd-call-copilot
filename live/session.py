@@ -37,7 +37,8 @@ SLOW_BACKLOG_S = 60       # this much speech waiting to be transcribed: switch t
                           # Cards come every 75 s, so a lag under a minute costs nothing (Andrew, Dec 13)
 SILENT_WARN_S = 45        # warn if one side of the call has been silent this long
 HEARD_RMS = 0.006         # same threshold the transcriber uses for "someone is speaking"
-EXTERNAL_HOLD_S = 30      # Otter lines in the last 30 s: our own speech-to-text lines are not used
+EXTERNAL_HOLD_S = 30      # Otter silent this long while we hear speech: use our own speech-to-text
+MAX_NEW_WORDS = 600       # most words treated as "just said" in one suggestion round (75 s is ~200)
 TRANSCRIPTS = Path.home() / "Documents" / "PBD Call Copilot" / "transcripts"
 
 
@@ -83,6 +84,8 @@ class CallSession:
     def stop(self) -> None:
         with self.lock:
             self.running = False
+            self.lines += [{k: v for k, v in l.items() if k != "dur"} for _, l in getattr(self, "held", [])]
+            self.held = []
             if getattr(self, "tr", None):
                 self.tr.stop()
             for s in self.sources:
@@ -274,33 +277,92 @@ class CallSession:
             except queue.Empty:
                 return dropped
 
+    # -- Otter's transcript, and our own speech-to-text as the standby ---------
+    # Each moment of the call comes from one of the two, never both. While Otter supplies words
+    # our own lines are held back; words Otter covers are dropped, and if Otter goes silent for
+    # EXTERNAL_HOLD_S while we still hear speech, the held lines are used, so nothing is lost.
+    external_at = 0.0         # clock time of Otter's last words (0: never)
+    external_from = 0.0       # Otter took over here (seconds into the call)
+    external_until = 0.0      # Otter covers the call up to here (seconds into the call)
+    own_until = 0.0           # our own speech-to-text covers the call up to here
+    using = ""                # "Otter" while its words are being used
+
     def external_line(self, source: str, speaker: str, text: str) -> bool:
-        """A line from a transcript another app shows (Otter's live page, via the browser
-        extension). Better words and real speaker names; our own speech-to-text steps back."""
+        """A line without a time (the older browser extension): it was said just now."""
+        now = time.time()
+        return self.external_words(source, [(speaker, w, None) for w in text.split()], now)
+
+    def external_words(self, source: str, words: List, now: Optional[float] = None) -> bool:
+        """New words from a transcript another app shows: [(speaker, word, clock time or None)].
+        Only words said since switching on, and not already transcribed here, are used."""
         if not self.running:
             return False
-        now = time.time()
-        if now - getattr(self, "external_at", 0) > EXTERNAL_HOLD_S:
+        now = now or time.time()
+        lines: List[Dict] = []
+        for speaker, word, at in words:
+            t = now - self.started if at is None else min(at, now) - self.started
+            if t < 0 or (at is not None and t <= self.own_until):
+                continue
+            low = speaker.lower()
+            who = "Andrew" if ("longenecker" in low or low in ("andrew", "you")) else (speaker or "Them")
+            last = lines[-1] if lines else None
+            full = last and len(last["words"]) >= 40 and last["words"][-1][-1] in ".?!"
+            if not last or last["speaker"] != who or full or t - last["end"] > 20:
+                last = {"speaker": who, "name": speaker, "t": t, "end": t, "words": [], "source": source}
+                lines.append(last)
+            last["words"].append(word)
+            last["end"] = max(last["end"], t)
+        with self.lock:
+            self.external_at = now
+            if lines and self.using != source:
+                self.external_from = lines[0]["t"]
+            if lines:
+                self.external_until = max([self.external_until] + [l["end"] for l in lines])
+            self.held = [h for h in getattr(self, "held", []) if not self._covered(h[1])]
+        if lines and self.using != source:
+            self.using = source
             self.diag.event("transcript_source", source=source)
             self.events({"type": "source", "source": source})
-        self.external_at = now
-        low = speaker.lower()
-        who = "Andrew" if ("longenecker" in low or low in ("andrew", "you")) else (speaker or "Them")
-        self._on_line({"speaker": who, "name": speaker, "t": now - self.started, "text": text, "source": source})
+        for l in lines:
+            self._add({"speaker": l["speaker"], "name": l["name"], "t": l["t"],
+                       "text": " ".join(l["words"]), "source": source})
         return True
 
     def _on_line(self, line: Dict) -> None:
+        """A line from our own speech-to-text."""
         if not self.running:   # finished transcribing after Andrew switched off: discard
             return
-        if "source" not in line:   # our own speech-to-text
-            since = time.time() - getattr(self, "external_at", 0)
-            if since <= EXTERNAL_HOLD_S:
-                return             # Otter is supplying the transcript right now
-            if getattr(self, "external_at", 0) and not getattr(self, "fallback_said", False):
-                self.fallback_said = True
-                self.events({"type": "source", "source": ""})
-        else:
-            self.fallback_said = False
+        if self.using and line["t"] >= self.external_from:   # (earlier: said before Otter took over)
+            with self.lock:
+                if not self._covered(line):      # Otter hasn't got this far yet: keep it ready
+                    self.held = getattr(self, "held", []) + [(time.time(), line)]
+            self._use_held()
+            return
+        self._add_own(line)
+
+    def _covered(self, line: Dict) -> bool:
+        return line["t"] < self.external_until + 1.5    # the two clocks agree to about a second
+
+    def _add_own(self, line: Dict) -> None:
+        self.own_until = max(self.own_until, line["t"] + line.get("dur", 0.0))
+        self._add({k: v for k, v in line.items() if k != "dur"})
+
+    def _use_held(self) -> None:
+        """Otter silent for a while although we hear speech: go back to our own lines."""
+        now = time.time()
+        with self.lock:
+            held = getattr(self, "held", [])
+            if not held or now - max(self.external_at, held[0][0]) <= EXTERNAL_HOLD_S:
+                return
+            if sum(len(l["text"].split()) for _, l in held) < 8:    # a cough or "mm-hm", not a stopped Otter
+                return
+            self.held, self.using = [], ""
+        self.diag.event("transcript_source", source="own")
+        self.events({"type": "source", "source": ""})
+        for _, line in held:
+            self._add_own(line)
+
+    def _add(self, line: Dict) -> None:
         with self.lock:
             self.lines.append(line)
         self.events({"type": "line", **line})
@@ -308,13 +370,16 @@ class CallSession:
     def _suggest_loop(self) -> None:
         while self.running:
             time.sleep(5)
+            self._use_held()
             if time.time() - self.last_suggest_at >= SUGGEST_EVERY_S:
                 self._suggest_now()
 
     def _suggest_now(self, force: bool = False) -> None:
         with self.lock:
             new = self.lines[self.processed:]
-            history = self.lines[:self.processed]
+            at = _recent(new)      # a burst of catch-up is background, not "what was just said"
+            history, taken = self.lines[:self.processed] + new[:at], len(new)
+            new = new[at:]
         words = sum(len(l["text"].split()) for l in new)
         them = sum(len(l["text"].split()) for l in self.lines if l["speaker"] != "Andrew")
         if not force and (words < MIN_NEW_WORDS or them < MIN_THEM_WORDS):
@@ -322,7 +387,7 @@ class CallSession:
         self.last_suggest_at = time.time()
         if not new:
             return
-        self.processed += len(new)
+        self.processed += taken
         t0 = time.time()
         try:
             res = copilot.suggest(_render(new), _render(history), self.shown_asks, meeting=self.meeting)
@@ -349,9 +414,10 @@ class CallSession:
         diag = self.diag.save(call_id if self.lines else "")   # always kept, even if nothing was heard
         if not self.lines:
             return
+        self.lines.sort(key=lambda l: l["t"])     # in the order things were said
         TRANSCRIPTS.mkdir(parents=True, exist_ok=True)
         path = TRANSCRIPTS / f"{datetime.now():%Y-%m-%d_%H%M}_call.txt"
-        path.write_text(_render(self.lines))
+        path.write_text(_render(self.lines), encoding="utf-8")
         recordings.save({
             "id": call_id, "title": self.meeting_info.get("title") or "Call",
             "attendees": self.meeting_info.get("attendees", []), "started": started.isoformat(timespec="seconds"),
@@ -361,6 +427,15 @@ class CallSession:
             "diagnostics": diag,
         })
         self.events({"type": "status", "state": "saved", "path": str(path), "recording": call_id})
+
+
+def _recent(lines: List[Dict]) -> int:
+    """Index of the first line to treat as just said: the newest MAX_NEW_WORDS."""
+    words, i = 0, len(lines)
+    while i and (words == 0 or words + len(lines[i - 1]["text"].split()) <= MAX_NEW_WORDS):
+        i -= 1
+        words += len(lines[i]["text"].split())
+    return i
 
 
 def _clock(t: float) -> str:

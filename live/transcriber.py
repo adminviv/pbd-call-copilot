@@ -207,4 +207,4 @@ class LiveTranscriber:
             if self.diag:
                 self.diag.segment(spk, len(audio) / RATE, time.time() - t0, not text)
             if text and not self.stopped:
-                self.on_line({"speaker": spk, "t": t, "text": text})
+                self.on_line({"speaker": spk, "t": t, "dur": len(audio) / RATE, "text": text})

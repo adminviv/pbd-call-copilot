@@ -56,7 +56,7 @@ def client_config() -> Optional[dict]:
     root = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent))
     for path in (root / "google_client.json", HOME / "google_client.json"):
         if path.exists():
-            return json.loads(path.read_text())
+            return json.loads(path.read_text(encoding="utf-8"))
     return None
 
 
@@ -69,7 +69,7 @@ def _client() -> dict:
 
 def _save(tok: dict) -> None:
     HOME.mkdir(parents=True, exist_ok=True)
-    TOKEN.write_text(json.dumps(tok))
+    TOKEN.write_text(json.dumps(tok), encoding="utf-8")
     try:
         os.chmod(TOKEN, 0o600)
     except OSError:
@@ -89,7 +89,7 @@ def _access_token() -> Optional[str]:
     """A valid access token, refreshed when needed; None if not signed in."""
     if not TOKEN.exists():
         return None
-    tok = json.loads(TOKEN.read_text())
+    tok = json.loads(TOKEN.read_text(encoding="utf-8"))
     if tok.get("token") and _expiry(tok) > dt.datetime.now(dt.timezone.utc) + dt.timedelta(seconds=60):
         return tok["token"]
     if not tok.get("refresh_token"):
@@ -168,7 +168,7 @@ def sign_in(timeout_s: int = 300) -> str:
 
 def sign_out() -> None:
     try:
-        tok = json.loads(TOKEN.read_text())
+        tok = json.loads(TOKEN.read_text(encoding="utf-8"))
         _net().post(REVOKE, form={"token": tok.get("refresh_token") or tok.get("token", "")})
     except Exception:
         pass

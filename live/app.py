@@ -247,6 +247,20 @@ class CopilotApp:
             if event.get("type") != "level":   # old sound levels are meaningless now
                 self._show(event)
 
+    def _closed(self) -> None:
+        """Closing the panel quits the app: the hidden Otter window must not keep it running
+        (and listening) unseen. A call in progress is saved first."""
+        self.window = None
+        log.info("window closed")
+        try:
+            self.otter.stop()
+            if self.session and self.session.running:
+                self.session.stop()
+        except Exception:
+            log.exception("closing")
+        if not self.report:      # the self-test writes its report and quits by itself
+            os._exit(0)
+
     def toggle(self) -> None:
         """Only ever called by Andrew (switch or hotkey). On -> off works at any stage."""
         log.info("switch pressed (currently %s)", "on" if self.session and self.session.running else "off")
@@ -269,7 +283,7 @@ class CopilotApp:
                 self.session.start()
                 if not self.test_wav:   # Otter's live transcript, if Otter is on this call
                     s = self.session
-                    self.otter.start(lambda spk, text: s.running and s.external_line("Otter", spk, text))
+                    self.otter.start(lambda words: s.external_words("Otter", words), note=s.diag.event)
                 if self.report and not hasattr(self, "first_session_started"):
                     self.first_session_started = self.session.started
 
@@ -462,7 +476,7 @@ class CopilotApp:
         Path(self.report).write_text(json.dumps({
             "timed_out": timed_out, "offline": self.offline, "started_at": self.started_at,
             "session_started": getattr(self, "first_session_started", None), "events": self.recorded,
-        }, indent=1))
+        }, indent=1), encoding="utf-8")
         self.window.destroy()
         time.sleep(1)
         os._exit(0)   # self-test only: quit even if a background thread is still busy
@@ -474,6 +488,7 @@ class CopilotApp:
             width=760, height=1000, min_size=(480, 600), background_color="#F3F6FC",
         )
         self.window.events.loaded += self._page_loaded
+        self.window.events.closed += self._closed
         # keep Otter's sign-in between runs (on this computer only)
         otter_live.STORAGE.mkdir(parents=True, exist_ok=True)
         webview.start(self.on_loaded, private_mode=False, storage_path=str(otter_live.STORAGE))

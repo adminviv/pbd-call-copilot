@@ -57,9 +57,11 @@ cs._on_line({"speaker": "Them", "t": 1, "text": "well we use tripsin"})
 check("Andrew's own lines are 'You', others keep their names",
       [(l["speaker"], l["name"]) for l in cs.lines] == [("Andrew", "Andrew Longenecker"), ("Yoan ARRIBAT", "Yoan ARRIBAT")])
 check("our own speech-to-text steps back while Otter is supplying lines", len(cs.lines) == 2)
-cs.external_at = time.time() - 31
-cs._on_line({"speaker": "Them", "t": 40, "text": "back on our own"})
-check("Otter quiet for 30 s: our own speech-to-text takes over again", cs.lines[-1]["text"] == "back on our own"
+cs._on_line({"speaker": "Them", "t": 40, "text": "and now we are all back on our own"})
+cs.external_at -= 31
+cs.held = [(at - 31, line) for at, line in cs.held]
+cs._use_held()
+check("Otter quiet for 30 s: our own speech-to-text takes over again", cs.lines[-1]["text"] == "and now we are all back on our own"
       and {"type": "source", "source": ""} in ev)
 
 print(f"\n{7 - failed}/7 checks passed")

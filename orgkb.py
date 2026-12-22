@@ -29,7 +29,7 @@ def _pbd_key() -> str:
     key = os.environ.get("ANTHROPIC_API_KEY", "")
     env = Path.home() / ".pbd.env"
     if not key and env.exists():
-        for line in env.read_text().splitlines():
+        for line in env.read_text(encoding="utf-8", errors="replace").splitlines():
             name, _, value = line.partition("=")
             if name.strip() == "ANTHROPIC_API_KEY":
                 key = value.strip().strip('"')
